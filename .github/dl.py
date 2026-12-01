@@ -27,7 +27,7 @@ def push(msg):
         if sh("git", "-C", W, "push", "-q", "-f", url, f"dl-{job}", check=False).returncode == 0: return
         time.sleep(3)
 push("start")
-BAD = ["reverb", "slowed", "sped", "speed up", "speedup", "spedup", "nightcore", "8d", "cover", "커버", "remix", "instrumental", "inst.", "karaoke", "lofi", "lo-fi", "piano", "acoustic", "live", "loop", "1 hour", "1시간", "mashup", "medley", "메들리", "bass boost", "teaser", "preview", "snippet", "反", "tiktok", " mix", "mix)", "flip", "bootleg", "rework", "vip", "edit)", "version", "ver.", "jersey", "phonk", "fanmade"]
+BAD = ["reverb", "slowed", "sped", "speed up", "speedup", "spedup", "nightcore", "8d", "cover", "커버", "remix", "instrumental", "inst.", "karaoke", "lofi", "lo-fi", "piano", "acoustic", "live", "loop", "1 hour", "1시간", "mashup", "medley", "메들리", "bass boost", "teaser", "preview", "snippet", "反", "tiktok", "outro", "intro", "side b", "snippet", " mix", "mix)", "flip", "bootleg", "rework", "vip", "edit)", "version", "ver.", "jersey", "phonk", "fanmade"]
 def norm(x): return re.sub(r"[^0-9a-z가-힣ぁ-んァ-ン一-龥]+", " ", (x or "").lower()).strip()
 def score(e, q):
     parts = q.split(" - ", 1); art, song = (parts[0], parts[1]) if len(parts) == 2 else ("", q)
@@ -83,11 +83,11 @@ def mv_candidates(q):
         return v
     ranked = sorted(out, key=lambda e: -sc(e))
     return [e for e in ranked if sc(e) > 2][:4]
-def get_mv(i, q, rec):
+def get_mv(i, q, rec, T):
     for e in mv_candidates(q):
         for fmt in ("hls-720/best[height<=720]", "hls-480/best[height<=480]"):
             shutil.rmtree(T, ignore_errors=True); os.makedirs(T)
-            r = sh("yt-dlp", "-f", fmt, "--merge-output-format", "mp4", "--remux-video", "mp4", "-o", f"{T}/v.%(ext)s",
+            r = sh("yt-dlp", "-f", fmt, "-N", "8", "--merge-output-format", "mp4", "--remux-video", "mp4", "-o", f"{T}/v.%(ext)s",
                    "--retries", "3", "--socket-timeout", "20", f"https://www.dailymotion.com/video/{e['id']}", check=False)
             f = glob.glob(f"{T}/v.mp4")
             if f and 3e5 < os.path.getsize(f[0]) < 95e6:
@@ -97,29 +97,51 @@ def get_mv(i, q, rec):
                 return
             rec["err"] = "too big" if f else (r.stderr.strip().splitlines() or ["download failed"])[-1][-200:]
     rec.setdefault("err", "not found")
-for i, q in enumerate(songs):
-    rec = {"i": i, "q": q, "ok": False}
-    if q.startswith("@mv "):
-        q = q[4:].strip(); rec["q"] = q; rec["kind"] = "mv"
-        get_mv(i, q, rec); idx["done"].append(rec); print(i, q, rec.get("src") or rec.get("err")); push(f"{i+1}/{len(songs)}")
-        continue
-    for src in ("soundcloud",):
-        for e in candidates(src, q):
-            shutil.rmtree(T, ignore_errors=True); os.makedirs(T)
-            link = e.get("webpage_url") or e.get("url")
-            r = sh("yt-dlp", "--no-playlist", "-x", "--audio-format", "mp3", "--audio-quality", "0", "--embed-metadata",
-                   "-o", f"{T}/a.%(ext)s", "--retries", "3", "--socket-timeout", "20", link, check=False)
-            f = glob.glob(f"{T}/a.mp3")
-            if f and os.path.getsize(f[0]) > 50000:
-                name = f"{i:03d}.mp3"; shutil.move(f[0], f"{W}/{name}")
-                rec.pop("err", None)
-                rec.update(ok=True, file=name, src=src, title=e.get("title") or "", by=e.get("uploader") or "",
-                           dur=e.get("duration"), size=os.path.getsize(f"{W}/{name}"))
-                break
-            rec["err"] = (r.stderr.strip().splitlines() or ["download failed"])[-1][-200:]
-        if rec["ok"]: break
-    if not rec["ok"]: rec.setdefault("err", "not found")
-    idx["done"].append(rec); print(i, q, rec.get("src") or rec.get("err"))
-    push(f"{i+1}/{len(songs)}")
-idx["finished"] = True
-push("done")
+def get_audio(i, q, rec, T):
+    for e in candidates("soundcloud", q):
+        shutil.rmtree(T, ignore_errors=True); os.makedirs(T)
+        link = e.get("webpage_url") or e.get("url")
+        r = sh("yt-dlp", "--no-playlist", "-f", "http_mp3_1_0/hls_mp3_1_0/bestaudio", "-N", "4", "-x", "--audio-format", "mp3",
+               "--embed-metadata", "-o", f"{T}/a.%(ext)s", "--retries", "3", "--socket-timeout", "20", link, check=False)
+        f = glob.glob(f"{T}/a.mp3")
+        ln = 0
+        try:
+            from mutagen.mp3 import MP3; ln = MP3(f[0]).info.length if f else 0
+        except Exception: ln = 0
+        if f and ln and (ln < 60 or (e.get("duration") and ln < 0.7 * e["duration"])):
+            rec["err"] = f"preview only ({int(ln)}s)"; continue
+        if f and os.path.getsize(f[0]) > 50000:
+            name = f"{i:03d}.mp3"; shutil.move(f[0], f"{W}/{name}"); rec.pop("err", None)
+            rec.update(ok=True, file=name, src="soundcloud", title=e.get("title") or "", by=e.get("uploader") or "",
+                       dur=e.get("duration"), size=os.path.getsize(f"{W}/{name}"))
+            return
+        rec["err"] = (r.stderr.strip().splitlines() or ["download failed"])[-1][-200:]
+    rec.setdefault("err", "not found")
+
+# ---- 여러 곡을 동시에 받고, 몇 초마다 묶어서 올림 ----
+import threading
+from concurrent.futures import ThreadPoolExecutor
+LOCK = threading.Lock(); state = {"dirty": False, "last": 0.0}
+def work(i, q):
+    rec = {"i": i, "q": q, "ok": False}; T = f"/tmp/w{i}"
+    try:
+        if q.startswith("@mv "):
+            q = q[4:].strip(); rec.update(q=q, kind="mv"); get_mv(i, q, rec, T)
+        else: get_audio(i, q, rec, T)
+    except Exception as ex: rec["err"] = str(ex)[-200:]
+    finally: shutil.rmtree(T, ignore_errors=True)
+    with LOCK: idx["done"].append(rec); state["dirty"] = True
+    print(i, q, rec.get("src") or rec.get("err"), flush=True)
+def pusher(stop):
+    while not stop.is_set():
+        stop.wait(4)
+        with LOCK:
+            if state["dirty"]: state["dirty"] = False; push(f"{len(idx['done'])}/{len(songs)}")
+nmv = sum(1 for q in songs if q.startswith("@mv "))
+workers = 3 if nmv > len(songs) / 2 else 6
+stop = threading.Event(); th = threading.Thread(target=pusher, args=(stop,), daemon=True); th.start()
+with ThreadPoolExecutor(max_workers=min(workers, max(1, len(songs)))) as ex:
+    list(ex.map(lambda a: work(*a), enumerate(songs)))
+stop.set(); th.join()
+with LOCK:
+    idx["finished"] = True; push("done")
