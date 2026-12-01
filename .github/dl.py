@@ -27,28 +27,49 @@ def push(msg):
         if sh("git", "-C", W, "push", "-q", "-f", url, f"dl-{job}", check=False).returncode == 0: return
         time.sleep(3)
 push("start")
-BAD = ["reverb", "slowed", "sped up", "speed up", "nightcore", "8d", "cover", "커버", "remix", "instrumental", "inst", "karaoke", "mr", "lofi", "lo-fi", "piano", "acoustic", "live", "loop", "1 hour", "1시간", "edit", "mashup", "bass boost"]
-def filt(q):
-    ql = q.lower(); bad = [b for b in BAD if b not in ql]
-    rx = "|".join(re.escape(b) for b in bad)
-    return f"duration>=60 & duration<=900 & !is_live & title !~= '(?i)({rx})'"
-SRC = [("soundcloud", "scsearch12:{q}", True), ("soundcloud", "scsearch12:{q}", False), ("youtube", "ytsearch5:{q}", True)]
+BAD = ["reverb", "slowed", "sped", "speed up", "speedup", "spedup", "nightcore", "8d", "cover", "커버", "remix", "instrumental", "inst.", "karaoke", "lofi", "lo-fi", "piano", "acoustic", "live", "loop", "1 hour", "1시간", "mashup", "medley", "메들리", "bass boost", "teaser", "preview", "snippet", "反", "tiktok", " mix", "mix)", "flip", "bootleg", "rework", "vip", "edit)", "version", "ver.", "jersey", "phonk", "fanmade"]
+def norm(x): return re.sub(r"[^0-9a-z가-힣ぁ-んァ-ン一-龥]+", " ", (x or "").lower()).strip()
+def score(e, q):
+    parts = q.split(" - ", 1); art, song = (parts[0], parts[1]) if len(parts) == 2 else ("", q)
+    t, up, ql = norm(e.get("title")), norm(e.get("uploader")), q.lower()
+    sc = 0; ns, na = norm(song), norm(art)
+    if ns and ns in t: sc += 6
+    elif ns and all(w in t for w in ns.split()): sc += 4
+    else: sc -= 4
+    if na and (na in t or na in up): sc += 3
+    if na and na in up: sc += 2
+    tl = (e.get("title") or "").lower()
+    sc -= 6 * sum(1 for b in BAD if b in tl and b not in ql)
+    if re.search(r"\s[+&x×]\s", tl) and not re.search(r"\s[+&x×]\s", ql): sc -= 5
+    d = e.get("duration") or 0
+    if d and (d < 90 or d > 480): sc -= 4
+    return sc
+def candidates(src, q):
+    pat = {"soundcloud": f"scsearch15:{q}", "youtube": f"ytsearch8:{q}"}[src]
+    r = sh("yt-dlp", "--flat-playlist", "-J", "--socket-timeout", "20", pat, check=False)
+    try: ents = [e for e in json.loads(r.stdout).get("entries", []) if e]
+    except Exception: return []
+    ents = [e for e in ents if not e.get("duration") or 60 <= e["duration"] <= 900]
+    ranked = sorted(enumerate(ents), key=lambda x: (-score(x[1], q), x[0]))
+    return [e for _, e in ranked if score(e, q) > -2][:4]
 for i, q in enumerate(songs):
     rec = {"i": i, "q": q, "ok": False}
-    for src, pat, strict in SRC:
-        shutil.rmtree(T, ignore_errors=True); os.makedirs(T)
-        r = sh("yt-dlp", "--no-playlist", "--max-downloads", "1", "-x", "--audio-format", "mp3", "--audio-quality", "0",
-               "--embed-metadata", "--match-filter", filt(q) if strict else "duration>=60 & duration<=900 & !is_live",
-               "--print", "after_move:%(title)s\t%(uploader)s\t%(duration)s", "-o", f"{T}/a.%(ext)s",
-               "--retries", "3", "--socket-timeout", "20", pat.format(q=q), check=False)
-        f = glob.glob(f"{T}/a.mp3")
-        if f and os.path.getsize(f[0]) > 50000:
-            name = f"{i:03d}.mp3"; shutil.move(f[0], f"{W}/{name}")
-            meta = (r.stdout.strip().splitlines() or [""])[-1].split("\t")
-            rec.pop("err", None); rec.update(ok=True, file=name, src=src, title=meta[0] if meta else "", by=meta[1] if len(meta) > 1 else "",
-                       size=os.path.getsize(f"{W}/{name}"))
-            break
-        rec["err"] = (r.stderr.strip().splitlines() or ["not found"])[-1][-200:]
+    for src in ("soundcloud", "youtube"):
+        for e in candidates(src, q):
+            shutil.rmtree(T, ignore_errors=True); os.makedirs(T)
+            link = e.get("webpage_url") or e.get("url")
+            r = sh("yt-dlp", "--no-playlist", "-x", "--audio-format", "mp3", "--audio-quality", "0", "--embed-metadata",
+                   "-o", f"{T}/a.%(ext)s", "--retries", "3", "--socket-timeout", "20", link, check=False)
+            f = glob.glob(f"{T}/a.mp3")
+            if f and os.path.getsize(f[0]) > 50000:
+                name = f"{i:03d}.mp3"; shutil.move(f[0], f"{W}/{name}")
+                rec.pop("err", None)
+                rec.update(ok=True, file=name, src=src, title=e.get("title") or "", by=e.get("uploader") or "",
+                           dur=e.get("duration"), size=os.path.getsize(f"{W}/{name}"))
+                break
+            rec["err"] = (r.stderr.strip().splitlines() or ["download failed"])[-1][-200:]
+        if rec["ok"]: break
+    if not rec["ok"]: rec.setdefault("err", "not found")
     idx["done"].append(rec); print(i, q, rec.get("src") or rec.get("err"))
     push(f"{i+1}/{len(songs)}")
 idx["finished"] = True
