@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Music Player · YouTube 중계</title>
+<style>html,body{margin:0;height:100%;background:#000;color:#fff;font:14px system-ui,sans-serif;overflow:hidden}#p,#p iframe{position:absolute;inset:0;width:100%!important;height:100%!important;border:0}.note{position:absolute;left:12px;bottom:8px;margin:0;max-width:420px;opacity:.7}</style></head>
+<body><div id="p"></div><p class="note" id="note"></p>
+<script>
+(function(){
+  var P=null,ready=false,pend=[];
+  var inFrame=window.parent!==window;
+  if(!inFrame)document.getElementById('note').textContent='Music Player가 유튜브 소리를 틀 때 쓰는 중계 페이지예요. 이 창은 닫아도 돼요.';
+  function send(o){o.mp=1;try{window.parent.postMessage(o,'*')}catch(e){}}
+  function st(s){if(!P||!P.getCurrentTime)return;send({ev:'state',s:s,t:P.getCurrentTime()||0,d:P.getDuration()||0,r:P.getPlaybackRate?P.getPlaybackRate():1})}
+  function run(m){if(!ready){pend.push(m);return}
+    try{switch(m.cmd){
+      case 'load':P.loadVideoById({videoId:m.id,startSeconds:m.start||0});break;
+      case 'play':P.playVideo();break;
+      case 'pause':P.pauseVideo();break;
+      case 'seek':P.seekTo(m.t,true);break;
+      case 'vol':P.setVolume(Math.round(Math.max(0,Math.min(1,m.v))*100));if(m.v>0)P.unMute();else P.mute();break;
+      case 'rate':P.setPlaybackRate(m.r);break;
+      case 'stop':P.stopVideo();break;
+    }}catch(e){send({ev:'error',code:-1})}}
+  window.onYouTubeIframeAPIReady=function(){
+    P=new YT.Player('p',{width:'100%',height:'100%',playerVars:{playsinline:1,controls:0,disablekb:1,rel:0,iv_load_policy:3},
+      events:{onReady:function(){ready=true;send({ev:'ready'});var q=pend;pend=[];q.forEach(run)},
+              onStateChange:function(e){st(e.data)},
+              onError:function(e){send({ev:'error',code:e.data})}}});
+  };
+  window.addEventListener('message',function(e){var m=e.data;if(m&&m.mp===1&&m.cmd)run(m)});
+  setInterval(function(){if(ready&&P.getPlayerState&&P.getPlayerState()===1)st(1)},500);
+  var s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';document.head.appendChild(s);
+  send({ev:'hello'});
+})();
+</script></body></html>
