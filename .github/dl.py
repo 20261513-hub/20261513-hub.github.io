@@ -52,8 +52,57 @@ def candidates(src, q):
     ents = [e for e in ents if not e.get("duration") or 60 <= e["duration"] <= 900]
     ranked = sorted(enumerate(ents), key=lambda x: (-score(x[1], q), x[0]))
     return [e for _, e in ranked if score(e, q) > -2][:4]
+
+# ---- 뮤직비디오 (Dailymotion) ----
+import urllib.request, urllib.parse
+MVBAD = ["reaction", "리액션", "cover", "커버", "piano", "remix", "dance practice", "안무", "teaser", "티저", "behind", "비하인드", "lyrics", "가사", "karaoke", "instrumental", "8d", "slowed", "sped", "nightcore", "fancam", "직캠", "shorts", "tiktok", "making", "메이킹", "1 hour", "1시간", "mashup", "medley"]
+def mv_candidates(q):
+    seen, out = set(), []
+    for extra in (" official MV", " MV", ""):
+        try:
+            u = "https://api.dailymotion.com/videos?" + urllib.parse.urlencode({"search": q + extra, "fields": "id,title,duration,owner.screenname,views_total", "limit": 20, "sort": "relevance"})
+            with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"}), timeout=20) as r:
+                for e in json.load(r).get("list", []):
+                    if e["id"] not in seen: seen.add(e["id"]); out.append(e)
+        except Exception as ex: print("dm", ex)
+    def sc(e):
+        parts = q.split(" - ", 1); art, song = (parts[0], parts[1]) if len(parts) == 2 else ("", q)
+        t = norm(e.get("title")); tl = (e.get("title") or "").lower(); ql = q.lower()
+        ns, na = norm(song), norm(art); v = 0
+        if ns and ns in t: v += 6
+        elif ns and all(w in t for w in ns.split()): v += 4
+        else: v -= 6
+        if na: v += 4 if (na in t or na.replace(" ", "") in t.replace(" ", "")) else -7
+        if re.search(r"\b(m/?v|music video|official video)\b|뮤직비디오|뮤비", tl): v += 4
+        if "official" in tl: v += 1
+        if "performance" in tl: v -= 1
+        v -= 6 * sum(1 for b in MVBAD if b in tl and b not in ql)
+        d = e.get("duration") or 0
+        if d < 90 or d > 600: v -= 5
+        v += min(2, (e.get("views_total") or 0) ** 0.25 / 6)
+        return v
+    ranked = sorted(out, key=lambda e: -sc(e))
+    return [e for e in ranked if sc(e) > 2][:4]
+def get_mv(i, q, rec):
+    for e in mv_candidates(q):
+        for fmt in ("hls-720/best[height<=720]", "hls-480/best[height<=480]"):
+            shutil.rmtree(T, ignore_errors=True); os.makedirs(T)
+            r = sh("yt-dlp", "-f", fmt, "--merge-output-format", "mp4", "--remux-video", "mp4", "-o", f"{T}/v.%(ext)s",
+                   "--retries", "3", "--socket-timeout", "20", f"https://www.dailymotion.com/video/{e['id']}", check=False)
+            f = glob.glob(f"{T}/v.mp4")
+            if f and 3e5 < os.path.getsize(f[0]) < 95e6:
+                name = f"{i:03d}.mp4"; shutil.move(f[0], f"{W}/{name}"); rec.pop("err", None)
+                rec.update(ok=True, file=name, src="dailymotion", kind="mv", title=e.get("title", ""), by=e.get("owner.screenname", ""),
+                           dur=e.get("duration"), size=os.path.getsize(f"{W}/{name}"))
+                return
+            rec["err"] = "too big" if f else (r.stderr.strip().splitlines() or ["download failed"])[-1][-200:]
+    rec.setdefault("err", "not found")
 for i, q in enumerate(songs):
     rec = {"i": i, "q": q, "ok": False}
+    if q.startswith("@mv "):
+        q = q[4:].strip(); rec["q"] = q; rec["kind"] = "mv"
+        get_mv(i, q, rec); idx["done"].append(rec); print(i, q, rec.get("src") or rec.get("err")); push(f"{i+1}/{len(songs)}")
+        continue
     for src in ("soundcloud",):
         for e in candidates(src, q):
             shutil.rmtree(T, ignore_errors=True); os.makedirs(T)
