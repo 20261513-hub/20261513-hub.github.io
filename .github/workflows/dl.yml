@@ -1,0 +1,29 @@
+name: dl
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "job id"
+        required: true
+      songs:
+        description: "one song per line"
+        required: true
+permissions:
+  contents: write
+jobs:
+  dl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - run: |
+          pip install -U yt-dlp mutagen
+          which ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - run: python .github/dl.py
+        env:
+          JOB: ${{ inputs.job }}
+          SONGS: ${{ inputs.songs }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
