@@ -54,7 +54,7 @@ def candidates(src, q):
     return [e for _, e in ranked if score(e, q) > -2][:4]
 for i, q in enumerate(songs):
     rec = {"i": i, "q": q, "ok": False}
-    for src in ("soundcloud", "youtube"):
+    for src in ("soundcloud",):
         for e in candidates(src, q):
             shutil.rmtree(T, ignore_errors=True); os.makedirs(T)
             link = e.get("webpage_url") or e.get("url")
