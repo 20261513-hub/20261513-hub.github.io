@@ -27,20 +27,25 @@ def push(msg):
         if sh("git", "-C", W, "push", "-q", "-f", url, f"dl-{job}", check=False).returncode == 0: return
         time.sleep(3)
 push("start")
-SRC = [("youtube", "ytsearch3:{q} audio"), ("soundcloud", "scsearch3:{q}")]
+BAD = ["reverb", "slowed", "sped up", "speed up", "nightcore", "8d", "cover", "커버", "remix", "instrumental", "inst", "karaoke", "mr", "lofi", "lo-fi", "piano", "acoustic", "live", "loop", "1 hour", "1시간", "edit", "mashup", "bass boost"]
+def filt(q):
+    ql = q.lower(); bad = [b for b in BAD if b not in ql]
+    rx = "|".join(re.escape(b) for b in bad)
+    return f"duration>=60 & duration<=900 & !is_live & title !~= '(?i)({rx})'"
+SRC = [("soundcloud", "scsearch12:{q}", True), ("soundcloud", "scsearch12:{q}", False), ("youtube", "ytsearch5:{q}", True)]
 for i, q in enumerate(songs):
     rec = {"i": i, "q": q, "ok": False}
-    for src, pat in SRC:
+    for src, pat, strict in SRC:
         shutil.rmtree(T, ignore_errors=True); os.makedirs(T)
         r = sh("yt-dlp", "--no-playlist", "--max-downloads", "1", "-x", "--audio-format", "mp3", "--audio-quality", "0",
-               "--embed-metadata", "--match-filter", "duration>=60 & duration<=900 & !is_live",
+               "--embed-metadata", "--match-filter", filt(q) if strict else "duration>=60 & duration<=900 & !is_live",
                "--print", "after_move:%(title)s\t%(uploader)s\t%(duration)s", "-o", f"{T}/a.%(ext)s",
                "--retries", "3", "--socket-timeout", "20", pat.format(q=q), check=False)
         f = glob.glob(f"{T}/a.mp3")
         if f and os.path.getsize(f[0]) > 50000:
             name = f"{i:03d}.mp3"; shutil.move(f[0], f"{W}/{name}")
             meta = (r.stdout.strip().splitlines() or [""])[-1].split("\t")
-            rec.update(ok=True, file=name, src=src, title=meta[0] if meta else "", by=meta[1] if len(meta) > 1 else "",
+            rec.pop("err", None); rec.update(ok=True, file=name, src=src, title=meta[0] if meta else "", by=meta[1] if len(meta) > 1 else "",
                        size=os.path.getsize(f"{W}/{name}"))
             break
         rec["err"] = (r.stderr.strip().splitlines() or ["not found"])[-1][-200:]
