@@ -27,7 +27,8 @@
   };
   window.addEventListener('message',function(e){var m=e.data;if(m&&m.mp===1&&m.cmd)run(m)});
   setInterval(function(){if(ready&&P.getPlayerState&&P.getPlayerState()===1)st(1)},500);
-  var s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';document.head.appendChild(s);
+  var s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';s.onerror=function(){send({ev:'apierr',why:'load'})};document.head.appendChild(s);
+  setTimeout(function(){if(!ready)send({ev:'apierr',why:P?'noready':'timeout'})},12000);
   send({ev:'hello'});
 })();
 </script></body></html>
