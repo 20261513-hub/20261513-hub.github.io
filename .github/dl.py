@@ -118,6 +118,31 @@ def get_audio(i, q, rec, T):
         rec["err"] = (r.stderr.strip().splitlines() or ["download failed"])[-1][-200:]
     rec.setdefault("err", "not found")
 
+# ---- 멜론 차트 (TOP100) ----
+import html as _html
+def get_melon(i, rec):
+    u = "https://www.melon.com/chart/index.htm"
+    req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36", "Accept-Language": "ko-KR,ko;q=0.9"})
+    s = urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "replace")
+    items = []
+    for sid, r in re.findall(r'<tr class="lst(?:50|100)"[^>]*data-song-no="(\d+)"(.*?)</tr>', s, re.S):
+        rk = re.search(r'<span class="rank ?">(\d+)</span>', r)
+        t = re.search(r'class="ellipsis rank01">.*?<a[^>]*>(.*?)</a>', r, re.S)
+        a = re.findall(r'class="ellipsis rank02">.*?<a[^>]*>(.*?)</a>', r, re.S)
+        al = re.search(r'class="ellipsis rank03">.*?<a[^>]*>(.*?)</a>', r, re.S)
+        img = re.search(r'<img[^>]*src="([^"]+)"', r)
+        up = re.search(r'bullet_icons rank_(up|down|static|new)".*?</span></span>\s*<span class="(?:up|down|none)">(\d*)', r, re.S)
+        if not t: continue
+        items.append({"rank": int(rk.group(1)) if rk else len(items) + 1, "title": _html.unescape(re.sub("<[^>]+>", "", t.group(1))).strip(),
+                      "artist": _html.unescape(re.sub("<[^>]+>", "", a[0])).replace("\xa0", " ").strip() if a else "",
+                      "album": _html.unescape(re.sub("<[^>]+>", "", al.group(1))).strip() if al else "",
+                      "art": (img.group(1).split(".jpg")[0] + ".jpg/melon/resize/240/quality/80/optimize") if img else "",
+                      "id": sid, "move": up.group(1) if up else "", "by": int(up.group(2)) if up and up.group(2) else 0})
+    if len(items) < 50: raise Exception(f"melon parse failed ({len(items)})")
+    kst = time.gmtime(time.time() + 9 * 3600)
+    json.dump({"at": time.strftime("%Y-%m-%d %H:00", kst), "items": items}, open(f"{W}/melon.json", "w"), ensure_ascii=False, separators=(",", ":"))
+    rec.update(ok=True, file="melon.json", kind="melon", n=len(items))
+
 # ---- 여러 곡을 동시에 받고, 몇 초마다 묶어서 올림 ----
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -125,7 +150,9 @@ LOCK = threading.Lock(); state = {"dirty": False, "last": 0.0}
 def work(i, q):
     rec = {"i": i, "q": q, "ok": False}; T = f"/tmp/w{i}"
     try:
-        if q.startswith("@mv "):
+        if q.strip() == "@melon":
+            get_melon(i, rec)
+        elif q.startswith("@mv "):
             q = q[4:].strip(); rec.update(q=q, kind="mv"); get_mv(i, q, rec, T)
         else: get_audio(i, q, rec, T)
     except Exception as ex: rec["err"] = str(ex)[-200:]
