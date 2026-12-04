@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VTuber Studio 3D</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;font-family:"Pretendard","Noto Sans KR","Apple SD Gothic Neo",system-ui,sans-serif;background:#000}
+  canvas.full{position:fixed;inset:0;width:100%;height:100%;display:block}
+  #panel{position:fixed;top:12px;left:12px;width:290px;max-height:calc(100vh - 24px);overflow:auto;padding:14px;border-radius:14px;
+    background:rgba(18,20,34,.88);color:#e9ecf7;box-shadow:0 8px 30px rgba(0,0,0,.35);font-size:13px;z-index:5}
+  #panel h1{font-size:15px;margin:0 0 10px;letter-spacing:.5px;font-weight:700}
+  #panel h2{font-size:11px;margin:12px 0 4px;color:#8f97bf;font-weight:600;letter-spacing:1px}
+  .row{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+  button{flex:1 1 auto;border:0;border-radius:8px;padding:8px 10px;font:inherit;cursor:pointer;background:#4a63d6;color:#fff}
+  button.sub{background:#2a2f4a} button.on{background:#e8609f} button:disabled{opacity:.5;cursor:default}
+  .mini button{flex:0 0 auto;padding:6px 8px;font-size:12px}
+  #panel label{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:5px 0}
+  #panel input[type=range]{width:130px}
+  select,input[type=text]{background:#2a2f4a;color:#fff;border:1px solid #3d4466;border-radius:7px;padding:6px 8px;font:inherit}
+  input[type=text]{flex:1;min-width:0}
+  #status{margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.06);line-height:1.5}
+  #codeBox{display:none;margin-top:6px;padding:10px;border-radius:8px;background:#2a2f4a;text-align:center}
+  #codeBox b{display:block;font-size:26px;letter-spacing:6px;color:#cfe0ff;font-family:ui-monospace,Consolas,monospace}
+  #hint{opacity:.6;font-size:11.5px;margin-top:8px;line-height:1.5}
+  #pad{width:100%;height:110px;border-radius:10px;background:#2a2f4a;cursor:crosshair;touch-action:none;display:block}
+  #cam{position:fixed;right:12px;bottom:12px;width:200px;border-radius:10px;transform:scaleX(-1);border:2px solid #4a63d6;display:none;z-index:5}
+  #chat{position:fixed;right:12px;top:12px;width:280px;display:none;flex-direction:column;z-index:5;background:rgba(18,20,34,.8);border-radius:14px;padding:10px;color:#e9ecf7;font-size:13px}
+  #chatHead{display:flex;justify-content:space-between;color:#8f97bf;font-size:12px;margin-bottom:6px}
+  #chatLog{height:260px;overflow-y:auto;display:flex;flex-direction:column;gap:4px;padding-right:4px}
+  #chatLog div{line-height:1.4;word-break:break-all} #chatLog .n{color:#a9c4ff;font-weight:600;margin-right:6px} #chatLog .sys{color:#8f97bf;font-size:12px}
+  #chatIn{display:flex;gap:6px;margin-top:8px}
+  #titleTxt{font-weight:700;font-size:14px;margin-bottom:6px;color:#fff;word-break:break-all} #titleTxt:empty{display:none}
+  #liveTime{color:#ff6b8a;font-weight:700}
+  .heart{position:fixed;bottom:40px;z-index:6;pointer-events:none;animation:fly 2.6s ease-out forwards;text-shadow:0 2px 6px rgba(0,0,0,.25)}
+  @keyframes fly{0%{transform:translate(0,0) scale(.6);opacity:0}10%{opacity:1}100%{transform:translate(var(--dx),-60vh) scale(1.2);opacity:0}}
+  .hidden{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="bgcv" class="full"></canvas>
+<canvas id="three" class="full"></canvas>
+<canvas id="fx" class="full" style="pointer-events:none"></canvas>
+<video id="cam" playsinline muted></video>
+<audio id="voice" autoplay></audio>
+<div id="panel">
+  <h1>VTUBER STUDIO 3D</h1>
+  <h2>방송하기</h2>
+  <div class="row"><button id="btnCam">카메라 켜기</button><button id="btnCal" class="sub">정면 보정</button></div>
+  <div class="row"><button id="btnMic" class="sub">마이크 켜기</button><button id="btnPrev" class="sub">내 얼굴 보기</button></div>
+  <div class="row"><input id="liveTitle" type="text" maxlength="40" placeholder="방송 제목 (선택)"></div>
+  <div class="row"><button id="btnLive">방송 시작 (코드 만들기)</button></div>
+  <div class="row"><button id="btnRec" class="sub">녹화</button><button id="btnShot" class="sub">스크린샷</button></div>
+  <div id="codeBox">방송 코드<b id="codeTxt">------</b><div class="row"><button id="btnCopy" class="sub">코드 복사</button><button id="btnStop" class="sub">방송 종료</button></div></div>
+  <h2>시청하기</h2>
+  <div class="row"><input id="joinCode" type="text" maxlength="6" placeholder="방송 코드 6자리"><button id="btnJoin" style="flex:0 0 auto">입장</button></div>
+  <div class="row"><input id="nick" type="text" maxlength="12" placeholder="채팅 닉네임"></div>
+  <h2>캐릭터</h2>
+  <div class="row"><button id="btnModel" class="sub">내 VRM 불러오기</button><button id="btnDefault" class="sub">기본 모델</button></div>
+  <input id="vrmFile" type="file" accept=".vrm" style="display:none">
+  <div class="row mini" id="hairRow"></div>
+  <h2>표정 (단축키)</h2>
+  <div class="row mini" id="exprRow"></div>
+  <label>표정 자동 (웃으면 웃는 얼굴, 눈썹 올리면 놀람) <input id="autoExpr" type="checkbox" checked></label>
+  <h2>눈동자 방향</h2>
+  <div class="row mini" id="gazeRow"></div>
+  <canvas id="pad" width="260" height="110"></canvas>
+  <h2>악세서리 (여러 개 선택 가능)</h2>
+  <div class="row mini" id="accRow"></div>
+  <h2>목소리 변조 (V 키)</h2>
+  <div class="row mini" id="vfxRow"></div>
+  <label>내 목소리 듣기 (이어폰 필요) <input id="monitor" type="checkbox"></label>
+  <h2>화면</h2>
+  <label>배경 <select id="bg"></select><input id="bgFile" type="file" accept="image/*" style="display:none"></label>
+  <label>확대/축소 <input id="zoom" type="range" min="60" max="300" value="125"></label>
+  <label>카메라 높이 <input id="camH" type="range" min="-60" max="20" value="0"></label>
+  <label>움직임 세기 <input id="gain" type="range" min="50" max="200" value="110"></label>
+  <label>마이크 감도 <input id="micSens" type="range" min="40" max="300" value="100"></label>
+  <label>거울 모드 <input id="mirror" type="checkbox" checked></label>
+  <label>눈 깜빡임 추적 <input id="blinkTrack" type="checkbox" checked></label>
+  <label>팔 추적 <input id="armOn" type="checkbox" checked></label>
+  <label>손가락 추적 <input id="handOn" type="checkbox" checked></label>
+  <div id="status">3D 모델을 불러오는 중…</div>
+  <div id="hint">H 패널 숨김 · 숫자/Q/W 표정 · 방향키 눈동자 · C 정면 보정 · V 목소리</div>
+</div>
+<div id="chat">
+  <div id="chatHead"><span id="roleTxt">LIVE</span><span id="liveTime"></span><span id="viewerTxt">시청자 0명</span></div>
+  <div id="titleTxt"></div>
+  <div id="volRow" style="display:none;align-items:center;gap:8px;margin-bottom:6px;font-size:12px;color:#8f97bf">볼륨 <input id="vol" type="range" min="0" max="100" value="100" style="flex:1"></div>
+  <div id="chatLog"></div>
+  <div id="chatIn"><input id="chatMsg" type="text" maxlength="120" placeholder="채팅 입력 후 Enter"><button id="btnSend" style="flex:0 0 auto">전송</button><button id="btnHeart" style="flex:0 0 auto;background:#e8609f">♥</button></div>
+</div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
