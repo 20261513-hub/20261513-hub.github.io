@@ -27,31 +27,63 @@ def push(msg):
         if sh("git", "-C", W, "push", "-q", "-f", url, f"dl-{job}", check=False).returncode == 0: return
         time.sleep(3)
 push("start")
-BAD = ["reverb", "slowed", "sped", "speed up", "speedup", "spedup", "nightcore", "8d", "cover", "커버", "remix", "instrumental", "inst.", "karaoke", "lofi", "lo-fi", "piano", "acoustic", "live", "loop", "1 hour", "1시간", "mashup", "medley", "메들리", "bass boost", "teaser", "preview", "snippet", "反", "tiktok", "좌우음성", "outro", "intro", "side b", "snippet", " mix", "mix)", "flip", "bootleg", "rework", "vip", "edit)", "version", "ver.", "jersey", "phonk", "fanmade"]
-def norm(x): return re.sub(r"[^0-9a-z가-힣ぁ-んァ-ン一-龥]+", " ", (x or "").lower()).strip()
-def score(e, q):
+BAD = [" ver)", " ver ", "guitar", "기타 커버", "drum", "tutorial", "lesson", "반주", "(mr)", " mr)", "inst)", "(inst", "reverb", "slowed", "sped", "speed up", "speedup", "spedup", "nightcore", "8d", "cover", "커버", "remix", "instrumental", "inst.", "karaoke", "lofi", "lo-fi", "piano", "acoustic", "live", "loop", "1 hour", "1시간", "mashup", "medley", "메들리", "bass boost", "teaser", "preview", "snippet", "反", "tiktok", "좌우음성", "outro", "intro", "side b", "snippet", " mix", "mix)", "flip", "bootleg", "rework", "vip", "edit)", "version", "ver.", "jersey", "phonk", "fanmade"]
+import unicodedata
+def norm(x):
+    x = unicodedata.normalize("NFKD", (x or "").lower())
+    x = "".join(c for c in x if not unicodedata.combining(c))
+    return re.sub(r"[^0-9a-z가-힣ぁ-んァ-ン一-龥]+", " ", x).strip()
+def _nosp(x): return x.replace(" ", "")
+def score(e, q, exp=0):
     parts = q.split(" - ", 1); art, song = (parts[0], parts[1]) if len(parts) == 2 else ("", q)
+    song = re.sub(r"\s*[\(\[](feat|ft|with|prod)[^\)\]]*[\)\]]", "", song, flags=re.I)
     t, up, ql = norm(e.get("title")), norm(e.get("uploader")), q.lower()
     sc = 0; ns, na = norm(song), norm(art)
-    if ns and ns in t: sc += 6
-    elif ns and all(w in t for w in ns.split()): sc += 4
-    else: sc -= 4
-    if na and (na in t or na in up): sc += 3
-    if na and na in up: sc += 2
-    tl = (e.get("title") or "").lower()
-    sc -= 6 * sum(1 for b in BAD if b in tl and b not in ql)
-    if re.search(r"\s[+&x×]\s", tl) and not re.search(r"\s[+&x×]\s", ql): sc -= 5
     d = e.get("duration") or 0
-    if d and (d < 90 or d > 480): sc -= 4
+    dur_ok = bool(exp and d and abs(d - exp) <= 4)
+    # 제목
+    tt = t
+    if na: tt = _nosp(t).replace(_nosp(na), " ")
+    if ns and (_nosp(ns) == _nosp(t) or _nosp(ns) == _nosp(tt).strip()): sc += 9
+    elif ns and _nosp(ns) in _nosp(t): sc += 6
+    elif ns and all(w in t for w in ns.split()): sc += 4
+    else: sc -= 8
+    # 제목에 곡·가수 말고 다른 말이 많으면 (다른 버전일 가능성)
+    OKW = {"official", "audio", "mv", "m", "v", "lyrics", "lyric", "가사", "feat", "ft", "prod", "with", "the", "and", "by", "full", "hq", "hd", "music", "video", "single", "album", "track", "song", "kpop", "k", "pop"}
+    extra = [w for w in t.split() if w not in ns.split() and w not in na.split() and len(w) > 1 and w not in OKW and not re.fullmatch(r"\d{2,4}", w)]
+    sc -= min(6, 2 * len(extra))
+    # 가수
+    if na:
+        hit = _nosp(na) in _nosp(t) or _nosp(na) in _nosp(up) or (_nosp(up) and _nosp(up) in _nosp(na))
+        if hit: sc += 3 + (2 if _nosp(na) in _nosp(up) else 0)
+        else: sc -= 2 if dur_ok else 6
+    # 길이 (검색 결과의 원곡 길이와 비교)
+    if exp and d:
+        diff = abs(d - exp)
+        sc += 5 if diff <= 4 else 2 if diff <= 8 else -4 if diff <= 15 else -12
+    elif d and (d < 90 or d > 480): sc -= 4
+    tl = unicodedata.normalize("NFKD", (e.get("title") or "")).lower()
+    sc -= 15 * sum(1 for b in BAD if b in tl and b not in ql)
+    if re.search(r"\s[+&x×]\s", tl) and not re.search(r"\s[+&x×]\s", ql): sc -= 5
     return sc
-def candidates(src, q):
-    pat = {"soundcloud": f"scsearch15:{q}", "youtube": f"ytsearch8:{q}"}[src]
-    r = sh("yt-dlp", "--flat-playlist", "-J", "--socket-timeout", "20", pat, check=False)
-    try: ents = [e for e in json.loads(r.stdout).get("entries", []) if e]
-    except Exception: return []
+MIN_SCORE = 6
+def candidates(src, q, exp=0):
+    parts = q.split(" - ", 1)
+    queries = [q.replace(" - ", " ")] + ([f"{parts[1]} {parts[0]}"] if len(parts) == 2 else [])
+    seen, ents = set(), []
+    for qq in queries:
+        pat = {"soundcloud": f"scsearch15:{qq}", "youtube": f"ytsearch8:{qq}"}[src]
+        r = sh("yt-dlp", "--flat-playlist", "-J", "--socket-timeout", "20", pat, check=False)
+        try: found = [e for e in json.loads(r.stdout).get("entries", []) if e]
+        except Exception: found = []
+        for e in found:
+            k = e.get("url") or e.get("id")
+            if k in seen: continue
+            seen.add(k); ents.append(e)
+        if any(score(e, q, exp) >= MIN_SCORE + 6 for e in ents): break
     ents = [e for e in ents if not e.get("duration") or 60 <= e["duration"] <= 900]
-    ranked = sorted(enumerate(ents), key=lambda x: (-score(x[1], q), x[0]))
-    return [e for _, e in ranked if score(e, q) > -2][:4]
+    ranked = sorted(enumerate(ents), key=lambda x: (-score(x[1], q, exp), x[0]))
+    return [e for _, e in ranked if score(e, q, exp) >= MIN_SCORE][:4]
 
 # ---- 뮤직비디오 (Dailymotion) ----
 import urllib.request, urllib.parse
@@ -97,8 +129,23 @@ def get_mv(i, q, rec, T):
                 return
             rec["err"] = "too big" if f else (r.stderr.strip().splitlines() or ["download failed"])[-1][-200:]
     rec.setdefault("err", "not found")
-def get_audio(i, q, rec, T):
-    for e in candidates("soundcloud", q):
+def get_video(i, vid, rec, T):
+    if not re.fullmatch(r"[a-zA-Z0-9]{5,12}", vid): rec["err"] = "bad id"; return
+    for fmt in ("hls-720/best[height<=720]", "hls-480/best[height<=480]", "best"):
+        shutil.rmtree(T, ignore_errors=True); os.makedirs(T)
+        r = sh("yt-dlp", "-f", fmt, "-N", "8", "--merge-output-format", "mp4", "--remux-video", "mp4", "-o", f"{T}/v.%(ext)s",
+               "--print", "after_move:%(title)s\t%(uploader)s\t%(duration)s", "--retries", "3", "--socket-timeout", "20",
+               f"https://www.dailymotion.com/video/{vid}", check=False)
+        f = glob.glob(f"{T}/v.mp4")
+        if f and 3e5 < os.path.getsize(f[0]) < 95e6:
+            meta = (r.stdout.strip().splitlines() or [""])[-1].split("\t")
+            name = f"{i:03d}.mp4"; shutil.move(f[0], f"{W}/{name}"); rec.pop("err", None)
+            rec.update(ok=True, file=name, src="dailymotion", kind="video", title=meta[0] if meta else "", by=meta[1] if len(meta) > 1 else "", size=os.path.getsize(f"{W}/{name}"))
+            return
+        rec["err"] = "too big" if f else (r.stderr.strip().splitlines() or ["download failed"])[-1][-200:]
+    rec.setdefault("err", "not found")
+def get_audio(i, q, rec, T, exp=0):
+    for e in candidates("soundcloud", q, exp):
         shutil.rmtree(T, ignore_errors=True); os.makedirs(T)
         link = e.get("webpage_url") or e.get("url")
         r = sh("yt-dlp", "--no-playlist", "-f", "http_mp3_1_0/hls_mp3_1_0/bestaudio", "-N", "4", "-x", "--audio-format", "mp3",
@@ -110,6 +157,8 @@ def get_audio(i, q, rec, T):
         except Exception: ln = 0
         if f and ln and (ln < 60 or (e.get("duration") and ln < 0.7 * e["duration"])):
             rec["err"] = f"preview only ({int(ln)}s)"; continue
+        if f and ln and exp and abs(ln - exp) > max(15, 0.12 * exp):
+            rec["err"] = f"length mismatch ({int(ln)}s vs {exp}s)"; continue
         if f and os.path.getsize(f[0]) > 50000:
             name = f"{i:03d}.mp3"; shutil.move(f[0], f"{W}/{name}"); rec.pop("err", None)
             rec.update(ok=True, file=name, src="soundcloud", title=e.get("title") or "", by=e.get("uploader") or "",
@@ -152,9 +201,15 @@ def work(i, q):
     try:
         if q.strip() == "@melon":
             get_melon(i, rec)
+        elif q.startswith("@video "):
+            v = q[7:].strip(); rec.update(q=v, kind="video"); get_video(i, v, rec, T)
         elif q.startswith("@mv "):
             q = q[4:].strip(); rec.update(q=q, kind="mv"); get_mv(i, q, rec, T)
-        else: get_audio(i, q, rec, T)
+        else:
+            exp = 0
+            m = re.match(r"@d=(\d{2,4})\s+(.*)$", q)
+            if m: exp, q = int(m.group(1)), m.group(2).strip(); rec["q"] = q; rec["exp"] = exp
+            get_audio(i, q, rec, T, exp)
     except Exception as ex: rec["err"] = str(ex)[-200:]
     finally: shutil.rmtree(T, ignore_errors=True)
     with LOCK: idx["done"].append(rec); state["dirty"] = True
