@@ -299,8 +299,8 @@ def sc_candidates(q, exp, alt, isrc, loose, names=()):
         if not loose and any(s >= MIN_SCORE + 8 for s, _ in out): break
         if loose and len(out) >= 60: break
     out.sort(key=lambda x: -x[0])
-    lim = MIN_SCORE - 10 if loose else MIN_SCORE
-    return [(s, t) for s, t in out if s >= lim][:10 if loose else 4]
+    lim = MIN_SCORE - 14 if loose else MIN_SCORE
+    return [(s, t) for s, t in out if s >= lim][:12 if loose else 4]
 def dm_candidates(q, exp, names=()):
     """SoundCloud에 없을 때: Dailymotion 영상의 소리 (미리듣기로 같은 곡인지 확인된 것만)"""
     seen, out = set(), []
@@ -367,6 +367,43 @@ def get_audio(i, q, rec, T, exp=0, alt="", prev=""):
     rec["err"] = ("같은 곡을 못 찾았어요" if verify and tried else best_err) or "not found"
     rec["tried"] = tried
 
+# ---- 스포티파이 링크 → 곡 목록 (미리듣기 주소 포함) ----
+def get_spotify(i, url, rec):
+    UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36", "Accept-Language": "ko-KR,ko;q=0.9,en;q=0.8"}
+    u = url.strip()
+    m = re.search(r"(track|album|playlist)[/:]([A-Za-z0-9]{22})", u)
+    if not m and re.match(r"https?://(spotify\.link|spotify\.app\.link)/", u):
+        with urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=20) as r:
+            body = r.read().decode("utf-8", "replace"); u = r.geturl()
+        m = re.search(r"(track|album|playlist)[/:]([A-Za-z0-9]{22})", u) or re.search(r"open\.spotify\.com/(?:intl-[a-z-]+/)?(track|album|playlist)/([A-Za-z0-9]{22})", body)
+    if not m: raise Exception("스포티파이 곡·앨범·플레이리스트 링크가 아니에요")
+    kind, sid = m.group(1), m.group(2)
+    with urllib.request.urlopen(urllib.request.Request(f"https://open.spotify.com/embed/{kind}/{sid}", headers=UA), timeout=25) as r:
+        h = r.read().decode("utf-8", "replace")
+    j = re.search(r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', h, re.S)
+    if not j: raise Exception("스포티파이 페이지를 읽지 못했어요")
+    e = json.loads(j.group(1))["props"]["pageProps"]["state"]["data"]["entity"]
+    def pic(x):
+        imgs = ((x.get("visualIdentity") or {}).get("image") or []) + [{"url": s.get("url"), "maxWidth": s.get("width") or 0} for s in ((x.get("coverArt") or {}).get("sources") or [])]
+        imgs = [m for m in imgs if m.get("url")]
+        if not imgs: return ""
+        imgs.sort(key=lambda m: abs((m.get("maxWidth") or 300) - 300)); return imgs[0]["url"]
+    art = pic(e); items = []
+    if kind == "track":
+        items.append({"title": e.get("name") or e.get("title") or "", "artist": ", ".join(a.get("name", "") for a in e.get("artists") or []),
+                      "ms": e.get("duration") or 0, "prev": (e.get("audioPreview") or {}).get("url") or "", "art": art, "id": sid})
+    else:
+        for t in e.get("trackList") or []:
+            if not t.get("title"): continue
+            items.append({"title": t["title"], "artist": (t.get("subtitle") or "").replace(" ", " "), "ms": t.get("duration") or 0,
+                          "prev": (t.get("audioPreview") or {}).get("url") or "", "art": art if kind == "album" else "",
+                          "id": (t.get("uri") or "").rsplit(":", 1)[-1]})
+    if not items: raise Exception("곡이 없어요")
+    out = {"type": kind, "id": sid, "name": e.get("name") or e.get("title") or "", "by": e.get("subtitle") or ", ".join(a.get("name", "") for a in e.get("artists") or []),
+           "art": art, "items": items, "capped": kind == "playlist" and len(items) >= 100}
+    json.dump(out, open(f"{W}/spotify.json", "w"), ensure_ascii=False, separators=(",", ":"))
+    rec.update(ok=True, file="spotify.json", kind="spotify", n=len(items))
+
 # ---- 멜론 차트 (TOP100) ----
 import html as _html
 def get_melon(i, rec):
@@ -401,6 +438,8 @@ def work(i, q):
     try:
         if q.strip() == "@melon":
             get_melon(i, rec)
+        elif q.startswith("@spotify "):
+            rec.update(q=q[9:].strip(), kind="spotify"); get_spotify(i, q[9:].strip(), rec)
         elif q.startswith("@video "):
             v = q[7:].strip(); rec.update(q=v, kind="video"); get_video(i, v, rec, T)
         elif q.startswith("@mv "):
