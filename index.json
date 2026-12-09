@@ -1,1 +1,1 @@
-{"job": "jmxft3g6b-z88i", "total": 1, "done": [], "finished": false}
+{"job": "jmxft3g6b-z88i", "total": 1, "done": [{"i": 0, "q": "OVERWERK - Canon (piano)", "ok": false, "exp": 127, "ref": 1, "err": "같은 곡을 못 찾았어요", "tried": 7}], "finished": false}
