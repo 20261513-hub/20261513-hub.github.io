@@ -17,13 +17,6 @@ def run(q, n=3):
         for r in [0.94, 0.955, 0.97, 0.98, 0.99, 1.01, 1.02, 1.03, 1.045, 1.06]:
             subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", "/tmp/c.wav", "-af", f"asetrate=44100*{r},aresample=44100,atempo={1/r:.5f}", "/tmp/r.wav"])
             res.append((r, round(g["fp_dist"](ref, g["fprint"]("/tmp/r.wav")), 3)))
-        tres = [0]
+        tres = [(0, 0)]
         print(" ", t["title"], round(base, 3), "pitch:", min(res, key=lambda x: x[1]), "tempo:", min(tres, key=lambda x: x[1]), flush=True)
-import urllib.request, urllib.parse
-def gj(u): return json.load(urllib.request.urlopen(u, timeout=20))
-it = gj("https://itunes.apple.com/search?" + urllib.parse.urlencode({"term": "Lim Young Woong Love Always Run Away", "entity": "song", "limit": 3}))["results"]
-dz = gj("https://api.deezer.com/search?" + urllib.parse.urlencode({"q": "Lim Young Woong Love Always Run Away"}))["data"]
-for x in it[:2]: open("/tmp/a.m4a", "wb").write(urllib.request.urlopen(x["previewUrl"]).read()); fa = g["fprint"]("/tmp/a.m4a"); print("it", x["trackName"], x["collectionName"])
-for x in dz[:3]:
-    open("/tmp/b.mp3", "wb").write(urllib.request.urlopen(x["preview"]).read()); fb = g["fprint"]("/tmp/b.mp3"); print("dz", x["title"], x["album"]["title"], "vs it", round(g["fp_dist"](fa, fb), 3), len(fa), len(fb))
 for q in ["임영웅 - 사랑은 늘 도망가", "아이유 - 바이 썸머"]: run(q, 2)
