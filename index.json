@@ -1,1 +1,1 @@
-{"job": "jmxfs00spf-test", "total": 1, "done": [], "finished": false}
+{"job": "jmxfs00spf-test", "total": 1, "done": [{"i": 0, "q": "https://open.spotify.com/album/2ODvWsOgouMbaA5xf0RkJe", "ok": true, "kind": "spotify", "file": "spotify.json", "n": 18}], "finished": false}
