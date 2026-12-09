@@ -173,39 +173,67 @@ def fp_dist(p, full):
         v = s / (32 * n)
         if v < best: best = v
     return best
-def dz_pick(art, song, exp):
-    """미리듣기 주소가 없을 때: Deezer에서 같은 곡을 찾아 미리듣기·ISRC를 가져옴"""
-    best, bs = None, -99
-    for qq in (f'artist:"{art}" track:"{song}"', f"{art} {song}", song):
-        try: lst = get_json("https://api.deezer.com/search?" + urllib.parse.urlencode({"q": qq, "limit": 15})).get("data", [])
-        except Exception: lst = []
-        for t in lst:
-            sc = 0; tn, an = norm(t.get("title")), norm((t.get("artist") or {}).get("name"))
-            if _nosp(norm(song)) == _nosp(norm(t.get("title_short") or tn)): sc += 6
-            elif _nosp(norm(song)) in _nosp(tn): sc += 3
-            else: continue
-            if art and (_nosp(norm(art)) in _nosp(an) or _nosp(an) in _nosp(norm(art))): sc += 4
-            elif art: sc -= 3
-            if exp and t.get("duration"): sc += 3 if abs(t["duration"] - exp) <= 3 else -3 if abs(t["duration"] - exp) > 10 else 0
-            if sc > bs: bs, best = sc, t
-        if best and bs >= 8: break
-    return best if bs >= 7 else None
+HAN = re.compile(r"[가-힣]")
+def ref_pick(art, song, exp):
+    """미리듣기 주소가 없을 때: Deezer·iTunes에서 같은 곡(원곡)을 찾음 → (미리듣기, deezer id, 가수, 제목, 길이)"""
+    base = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", song).strip() or song
+    ns, nb, na = _nosp(norm(song)), _nosp(norm(base)), _nosp(norm(art))
+    cands = []
+    def add(src, pos, title, artist, dur, prev, did=0):
+        tn, an = _nosp(norm(title)), _nosp(norm(artist))
+        if not prev or not tn: return
+        if tn == ns: sc = 8
+        elif nb and tn == nb and ns == nb: sc = 8
+        elif ns and (ns in tn or tn in ns) and min(len(ns), len(tn)) >= 3: sc = 4
+        else: return
+        # 괄호 속 말(Instrumental, Remix …)이 서로 다르면 다른 곡
+        pq = set(norm(" ".join(re.findall(r"[\(\[]([^\)\]]*)[\)\]]", song))).split()) - {"feat", "ft", "with", "prod"}
+        pt = set(norm(" ".join(re.findall(r"[\(\[]([^\)\]]*)[\)\]]", title))).split()) - {"feat", "ft", "with", "prod"}
+        for w in ("instrumental", "inst", "mr", "remix", "live", "acoustic", "ver", "version", "sped", "slowed", "english", "japanese", "korean"):
+            if (w in pq) != (w in pt): sc -= 6
+        if na and an and (na in an or an in na): sc += 5
+        elif na and HAN.search(art) and not HAN.search(artist): sc += 2 if pos < 3 else -2   # 한글 가수 이름 ↔ 영어 이름
+        elif na: sc -= 6
+        if exp and dur: sc += 3 if abs(dur - exp) <= 3 else 0 if abs(dur - exp) <= 10 else -4
+        sc -= pos * 0.3
+        cands.append((sc, src, prev, did, artist, title, dur))
+    qs = [f"{art} {song}".strip()] + ([f"{art} {base}"] if base != song else [])
+    for qq in qs:
+        try:
+            for k, t in enumerate(get_json("https://api.deezer.com/search?" + urllib.parse.urlencode({"q": qq, "limit": 15})).get("data", [])):
+                add("dz", k, t.get("title") or "", (t.get("artist") or {}).get("name", ""), t.get("duration") or 0, t.get("preview"), t.get("id"))
+                if (t.get("title_short") or "") != (t.get("title") or ""): add("dz", k, t.get("title_short"), (t.get("artist") or {}).get("name", ""), t.get("duration") or 0, t.get("preview"), t.get("id"))
+        except Exception as ex: print("dz", ex)
+        for cc in ("US", "JP"):
+            try:
+                for k, t in enumerate(get_json("https://itunes.apple.com/search?" + urllib.parse.urlencode({"term": qq, "country": cc, "media": "music", "entity": "song", "limit": 15})).get("results", [])):
+                    add("it", k, t.get("trackName") or "", t.get("artistName") or "", (t.get("trackTimeMillis") or 0) / 1000, t.get("previewUrl"))
+            except Exception as ex: print("it", ex)
+        if any(c[0] >= 11 for c in cands): break
+    if not cands: return None
+    cands.sort(key=lambda c: -c[0])
+    c = cands[0]
+    return c if c[0] >= 9 else None
 def reference(q, exp, prev, rec):
-    """곡의 '정답 소리'(미리듣기 30초)와 ISRC"""
+    """곡의 '정답 소리'(미리듣기 30초)와 ISRC, 원래 가수·제목"""
     parts = q.split(" - ", 1); art, song = (parts[0], parts[1]) if len(parts) == 2 else ("", q)
-    isrc, url = "", ""
-    if prev.startswith("dz:"):
-        try: t = get_json(f"https://api.deezer.com/track/{int(prev[3:])}"); url, isrc = t.get("preview") or "", t.get("isrc") or ""; exp = exp or t.get("duration") or 0
-        except Exception: pass
+    isrc, url, did, names = "", "", 0, []
+    if prev.startswith("dz:"): did = int(re.sub(r"\D", "", prev[3:]) or 0)
     elif prev.startswith("~i/"): url = "https://audio-ssl.itunes.apple.com/itunes-assets/" + prev[3:]
     elif prev.startswith("http"): url = prev
-    if not url or not isrc:
-        t = dz_pick(art, song, exp)
-        if t:
-            if not url: url = t.get("preview") or ""
-            try: isrc = isrc or get_json(f"https://api.deezer.com/track/{t['id']}").get("isrc") or ""
-            except Exception: pass
-            exp = exp or t.get("duration") or 0
+    if not url and not did:
+        c = ref_pick(art, song, exp)
+        if c:
+            sc, src, url, did, a2, t2, d2 = c
+            exp = exp or int(d2 or 0); names.append(f"{a2} - {t2}")
+            rec["refn"] = f"{a2} - {t2} ({src})"
+    if did:
+        try:
+            t = get_json(f"https://api.deezer.com/track/{did}")
+            url = url or t.get("preview") or ""; isrc = t.get("isrc") or ""; exp = exp or t.get("duration") or 0
+            n = f"{(t.get('artist') or {}).get('name', '')} - {t.get('title_short') or t.get('title')}"
+            if n not in names: names.append(n)
+        except Exception: pass
     fp = []
     if url:
         try:
@@ -215,7 +243,8 @@ def reference(q, exp, prev, rec):
         except Exception as ex: print("ref", ex)
     if fp: rec["ref"] = 1
     if isrc: rec["isrc"] = isrc
-    return fp, isrc, exp
+    print(rec["i"], "  ref", bool(fp), rec.get("refn", ""), flush=True)
+    return fp, isrc, exp, [n for n in names if _nosp(norm(n)) != _nosp(norm(q))]
 # ---- SoundCloud 검색 (공식 정보까지 보는 API) ----
 SC = {"id": None}; SCL = threading.Lock()
 def sc_id(refresh=False):
@@ -233,41 +262,44 @@ def sc_search(qq, n=30):
             if ex.code not in (401, 403): break
         except Exception: break
     return []
-def sc_score(t, q, exp, alt, isrc):
+def sc_score(t, q, exp, alt, isrc, loose=False):
     pm = t.get("publisher_metadata") or {}
     e = {"title": t.get("title"), "uploader": f"{(t.get('user') or {}).get('username', '')} {pm.get('artist') or ''}", "duration": (t.get("full_duration") or t.get("duration") or 0) / 1000}
     s = score(e, q, exp, alt)
+    if loose:   # 소리로 확인하니까 제목 규칙은 순서 정하기에만 씀
+        tl = unicodedata.normalize("NFKD", (t.get("title") or "")).lower(); ql = q.lower()
+        s += 11 * sum(1 for b in BAD if b in tl and b not in ql)
     if isrc and pm.get("isrc") and pm["isrc"].upper() == isrc.upper(): s += 30
     art = norm(q.split(" - ", 1)[0]) if " - " in q else ""
     if pm.get("isrc") and t.get("monetization_model") == "AD_SUPPORTED" and art and _nosp(art) in _nosp(norm(pm.get("artist") or "") + norm((t.get("user") or {}).get("username"))): s += 6
     s += min(2, ((t.get("playback_count") or 0) ** 0.25) / 10)
     return s
-def sc_candidates(q, exp, alt, isrc, loose):
+def sc_candidates(q, exp, alt, isrc, loose, names=()):
     parts = q.split(" - ", 1)
-    qs = [q.replace(" - ", " ")] + ([f"{parts[1]} {parts[0]}", parts[1]] if len(parts) == 2 else []) + ([alt, f"{parts[0]} {alt}" if len(parts) == 2 else alt] if alt else [])
+    qs = [q.replace(" - ", " ")] + [n.replace(" - ", " ") for n in names] + ([f"{parts[1]} {parts[0]}", parts[1]] if len(parts) == 2 else []) + ([alt, f"{parts[0]} {alt}" if len(parts) == 2 else alt] if alt else [])
     seen, out = set(), []
     for qq in qs:
         for t in sc_search(qq):
             if t.get("id") in seen or t.get("policy") in ("SNIP", "BLOCK") or not t.get("permalink_url"): continue
             seen.add(t["id"]); d = (t.get("full_duration") or 0) / 1000
             if d and not (50 <= d <= 900): continue
-            out.append((sc_score(t, q, exp, alt, isrc), t))
+            out.append((max(sc_score(t, qq, exp, alt, isrc, loose) for qq in [q, *names]), t))
         if not loose and any(s >= MIN_SCORE + 8 for s, _ in out): break
         if loose and len(out) >= 60: break
     out.sort(key=lambda x: -x[0])
     lim = MIN_SCORE - 10 if loose else MIN_SCORE
     return [(s, t) for s, t in out if s >= lim][:10 if loose else 4]
-def dm_candidates(q, exp):
+def dm_candidates(q, exp, names=()):
     """SoundCloud에 없을 때: Dailymotion 영상의 소리 (미리듣기로 같은 곡인지 확인된 것만)"""
     seen, out = set(), []
-    for extra in (" official audio", " MV", ""):
-        try: lst = get_json("https://api.dailymotion.com/videos?" + urllib.parse.urlencode({"search": q.replace(" - ", " ") + extra, "fields": "id,title,duration,owner.screenname", "limit": 15}))["list"]
+    for qq, extra in [(q, " official audio"), (q, " MV"), (q, "")] + [(n, x) for n in names[:1] for x in (" official audio", " MV")]:
+        try: lst = get_json("https://api.dailymotion.com/videos?" + urllib.parse.urlencode({"search": qq.replace(" - ", " ") + extra, "fields": "id,title,duration,owner.screenname", "limit": 15}))["list"]
         except Exception: lst = []
         for e in lst:
             if e["id"] in seen: continue
             seen.add(e["id"]); d = e.get("duration") or 0
             if d < 60 or d > 720 or (exp and not (exp - 8 <= d <= exp + 120)): continue
-            s = score({"title": e.get("title"), "uploader": e.get("owner.screenname"), "duration": 0}, q, 0, "")
+            s = max(score({"title": e.get("title"), "uploader": e.get("owner.screenname"), "duration": 0}, qq, 0, "") for qq in [q, *names])
             if exp: s += 4 if abs(d - exp) <= 4 else 0
             out.append((s, e))
     out.sort(key=lambda x: -x[0])
@@ -277,7 +309,7 @@ def mp3_len(f):
         from mutagen.mp3 import MP3; return MP3(f).info.length
     except Exception: return 0
 def get_audio(i, q, rec, T, exp=0, alt="", prev=""):
-    ref, isrc, exp2 = reference(q, exp, prev, rec)
+    ref, isrc, exp2, names = reference(q, exp, prev, rec)
     exp = exp or exp2
     verify = bool(ref)
     tried = 0; best_err = ""
@@ -285,7 +317,7 @@ def get_audio(i, q, rec, T, exp=0, alt="", prev=""):
         name = f"{i:03d}.mp3"; shutil.move(f, f"{W}/{name}"); rec.pop("err", None)
         rec.update(ok=True, file=name, src=src, title=title or "", by=by or "", dur=dur, size=os.path.getsize(f"{W}/{name}"))
         if dist is not None: rec["match"] = round(dist, 3)
-    for s, t in sc_candidates(q, exp, alt, isrc, verify):
+    for s, t in sc_candidates(q, exp, alt, isrc, verify, names):
         shutil.rmtree(T, ignore_errors=True); os.makedirs(T); tried += 1
         r = sh("yt-dlp", "--no-playlist", "-f", "http_mp3_1_0/hls_mp3_1_0/bestaudio", "-N", "4", "-x", "--audio-format", "mp3",
                "--embed-metadata", "-o", f"{T}/a.%(ext)s", "--retries", "3", "--socket-timeout", "20", t["permalink_url"], check=False)
@@ -298,11 +330,11 @@ def get_audio(i, q, rec, T, exp=0, alt="", prev=""):
             dist = fp_dist(ref, fprint(f[0]))
             print(i, "  sc", round(dist, 3), t.get("title"), flush=True)
             if dist > FP_OK: best_err = "같은 곡 아님"; continue
-            if exp and ln and abs(ln - exp) > max(20, 0.15 * exp): best_err = f"length mismatch ({int(ln)}s vs {exp}s)"; continue
+            if exp and ln and abs(ln - exp) > (60 if dist <= 0.1 else max(20, 0.15 * exp)): best_err = f"length mismatch ({int(ln)}s vs {exp}s)"; continue
         elif ln and exp and abs(ln - exp) > max(15, 0.12 * exp): best_err = f"length mismatch ({int(ln)}s vs {exp}s)"; continue
         finish(f[0], "soundcloud", t.get("title"), (t.get("user") or {}).get("username"), full or ln, dist); return
     if verify:
-        for e in dm_candidates(q, exp):
+        for e in dm_candidates(q, exp, names):
             shutil.rmtree(T, ignore_errors=True); os.makedirs(T); tried += 1
             r = sh("yt-dlp", "-f", "hls-380/hls-480/hls-240/worst", "-N", "8", "-x", "--audio-format", "mp3", "--audio-quality", "2",
                    "-o", f"{T}/a.%(ext)s", "--retries", "3", "--socket-timeout", "20", f"https://www.dailymotion.com/video/{e['id']}", check=False)
