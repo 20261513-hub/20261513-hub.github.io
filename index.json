@@ -1,1 +1,1 @@
-{"job": "jmxfsw4x9-zd52", "total": 1, "done": [{"i": 0, "q": "Johann Pachelbel - Canon", "ok": false, "exp": 295, "ref": 1, "err": "같은 곡을 못 찾았어요", "tried": 10}], "finished": false}
+{"job": "jmxfsw4x9-zd52", "total": 1, "done": [{"i": 0, "q": "Johann Pachelbel - Canon", "ok": false, "exp": 295, "ref": 1, "err": "같은 곡을 못 찾았어요", "tried": 10}], "finished": true}
