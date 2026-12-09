@@ -1,1 +1,1 @@
-{"job": "jmxfr0test-aaa", "total": 6, "done": [], "finished": false}
+{"job": "jmxfr0test-aaa", "total": 6, "done": [{"i": 2, "q": "IU - Secret Garden", "ok": true, "exp": 225, "ref": 1, "isrc": "KRA381702216", "file": "002.mp3", "src": "soundcloud", "title": "IU - Secret Garden", "by": "탱탱", "dur": 224.836, "size": 3570628, "match": 0.021}], "finished": false}
