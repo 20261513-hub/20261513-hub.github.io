@@ -153,7 +153,14 @@ FP_OK = 0.15  # 같은 녹음이면 보통 0.02~0.07, 반주·커버·라이브�
 def get_json(u, timeout=20):
     with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"}), timeout=timeout) as r: return json.load(r)
 def fprint(f):
-    r = sh("fpcalc", "-raw", "-length", "0", f, check=False)
+    # ffmpeg에 들어 있는 chromaprint 먼저, 없으면 fpcalc
+    try:
+        r = subprocess.run(["ffmpeg", "-v", "error", "-i", f, "-ac", "1", "-f", "chromaprint", "-fp_format", "raw", "-"], capture_output=True, timeout=120)
+        if r.returncode == 0 and len(r.stdout) >= 400:
+            import array; a = array.array("I"); a.frombytes(r.stdout[: len(r.stdout) // 4 * 4]); return list(a)
+    except Exception: pass
+    try: r = sh("fpcalc", "-raw", "-length", "0", f, check=False)
+    except Exception: return []
     m = re.search(r"FINGERPRINT=([\d,\-]+)", r.stdout or "")
     return [int(x) & 0xffffffff for x in m.group(1).split(",")] if m else []
 def fp_dist(p, full):
