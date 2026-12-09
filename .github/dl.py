@@ -46,7 +46,8 @@ def score(e, q, exp=0, alt=""):
     if na: tt = _nosp(t).replace(_nosp(na), " ")
     at = [w for w in norm(alt).split() if len(w) > 1] if alt else []
     alt_hit = bool(at) and all(w in (t + " " + up) for w in at)
-    if alt_hit: sc += 9
+    if alt_hit and ns and (_nosp(ns) in _nosp(t)): sc += 9
+    elif alt_hit: sc += 5
     elif ns and (_nosp(ns) == _nosp(t) or _nosp(ns) == _nosp(tt).strip()): sc += 9
     elif ns and _nosp(ns) in _nosp(t): sc += 6
     elif ns and all(w in t for w in ns.split()): sc += 4
@@ -89,7 +90,7 @@ def candidates(src, q, exp=0, alt=""):
     return [e for _, e in ranked if score(e, q, exp, alt) >= MIN_SCORE][:4]
 
 # ---- 뮤직비디오 (Dailymotion) ----
-import urllib.request, urllib.parse
+import urllib.request, urllib.parse, urllib.error, threading
 MVBAD = ["reaction", "리액션", "cover", "커버", "piano", "remix", "dance practice", "안무", "teaser", "티저", "behind", "비하인드", "lyrics", "가사", "karaoke", "instrumental", "8d", "slowed", "sped", "nightcore", "fancam", "직캠", "shorts", "tiktok", "making", "메이킹", "1 hour", "1시간", "mashup", "medley"]
 def mv_candidates(q):
     seen, out = set(), []
@@ -147,28 +148,165 @@ def get_video(i, vid, rec, T):
             return
         rec["err"] = "too big" if f else (r.stderr.strip().splitlines() or ["download failed"])[-1][-200:]
     rec.setdefault("err", "not found")
-def get_audio(i, q, rec, T, exp=0, alt=""):
-    for e in candidates("soundcloud", q, exp, alt):
-        shutil.rmtree(T, ignore_errors=True); os.makedirs(T)
-        link = e.get("webpage_url") or e.get("url")
-        r = sh("yt-dlp", "--no-playlist", "-f", "http_mp3_1_0/hls_mp3_1_0/bestaudio", "-N", "4", "-x", "--audio-format", "mp3",
-               "--embed-metadata", "-o", f"{T}/a.%(ext)s", "--retries", "3", "--socket-timeout", "20", link, check=False)
-        f = glob.glob(f"{T}/a.mp3")
-        ln = 0
+# ---- 미리듣기와 같은 곡인지 소리로 확인 (chromaprint) ----
+FP_OK = 0.2   # 같은 녹음이면 보통 0.03~0.12, 커버·라이브·다른 곡은 0.3 이상
+def get_json(u, timeout=20):
+    with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"}), timeout=timeout) as r: return json.load(r)
+def fprint(f):
+    r = sh("fpcalc", "-raw", "-length", "0", f, check=False)
+    m = re.search(r"FINGERPRINT=([\d,\-]+)", r.stdout or "")
+    return [int(x) & 0xffffffff for x in m.group(1).split(",")] if m else []
+def fp_dist(p, full):
+    if len(p) < 30 or not full: return 1.0
+    if len(full) < len(p): p, full = full, p
+    n, best = len(p), 1.0
+    for off in range(0, len(full) - n + 1):
+        s = 0
+        for a, b in zip(p, full[off:off + n]): s += (a ^ b).bit_count()
+        v = s / (32 * n)
+        if v < best: best = v
+    return best
+def dz_pick(art, song, exp):
+    """미리듣기 주소가 없을 때: Deezer에서 같은 곡을 찾아 미리듣기·ISRC를 가져옴"""
+    best, bs = None, -99
+    for qq in (f'artist:"{art}" track:"{song}"', f"{art} {song}", song):
+        try: lst = get_json("https://api.deezer.com/search?" + urllib.parse.urlencode({"q": qq, "limit": 15})).get("data", [])
+        except Exception: lst = []
+        for t in lst:
+            sc = 0; tn, an = norm(t.get("title")), norm((t.get("artist") or {}).get("name"))
+            if _nosp(norm(song)) == _nosp(norm(t.get("title_short") or tn)): sc += 6
+            elif _nosp(norm(song)) in _nosp(tn): sc += 3
+            else: continue
+            if art and (_nosp(norm(art)) in _nosp(an) or _nosp(an) in _nosp(norm(art))): sc += 4
+            elif art: sc -= 3
+            if exp and t.get("duration"): sc += 3 if abs(t["duration"] - exp) <= 3 else -3 if abs(t["duration"] - exp) > 10 else 0
+            if sc > bs: bs, best = sc, t
+        if best and bs >= 8: break
+    return best if bs >= 7 else None
+def reference(q, exp, prev, rec):
+    """곡의 '정답 소리'(미리듣기 30초)와 ISRC"""
+    parts = q.split(" - ", 1); art, song = (parts[0], parts[1]) if len(parts) == 2 else ("", q)
+    isrc, url = "", ""
+    if prev.startswith("dz:"):
+        try: t = get_json(f"https://api.deezer.com/track/{int(prev[3:])}"); url, isrc = t.get("preview") or "", t.get("isrc") or ""; exp = exp or t.get("duration") or 0
+        except Exception: pass
+    elif prev.startswith("~i/"): url = "https://audio-ssl.itunes.apple.com/itunes-assets/" + prev[3:]
+    elif prev.startswith("http"): url = prev
+    if not url or not isrc:
+        t = dz_pick(art, song, exp)
+        if t:
+            if not url: url = t.get("preview") or ""
+            try: isrc = isrc or get_json(f"https://api.deezer.com/track/{t['id']}").get("isrc") or ""
+            except Exception: pass
+            exp = exp or t.get("duration") or 0
+    fp = []
+    if url:
         try:
-            from mutagen.mp3 import MP3; ln = MP3(f[0]).info.length if f else 0
-        except Exception: ln = 0
-        if f and ln and (ln < 60 or (e.get("duration") and ln < 0.7 * e["duration"])):
-            rec["err"] = f"preview only ({int(ln)}s)"; continue
-        if f and ln and exp and abs(ln - exp) > max(15, 0.12 * exp):
-            rec["err"] = f"length mismatch ({int(ln)}s vs {exp}s)"; continue
-        if f and os.path.getsize(f[0]) > 50000:
-            name = f"{i:03d}.mp3"; shutil.move(f[0], f"{W}/{name}"); rec.pop("err", None)
-            rec.update(ok=True, file=name, src="soundcloud", title=e.get("title") or "", by=e.get("uploader") or "",
-                       dur=e.get("duration"), size=os.path.getsize(f"{W}/{name}"))
-            return
-        rec["err"] = (r.stderr.strip().splitlines() or ["download failed"])[-1][-200:]
-    rec.setdefault("err", "not found")
+            f = f"/tmp/ref{rec['i']}.audio"
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=20) as r: open(f, "wb").write(r.read())
+            fp = fprint(f); os.remove(f)
+        except Exception as ex: print("ref", ex)
+    if fp: rec["ref"] = 1
+    if isrc: rec["isrc"] = isrc
+    return fp, isrc, exp
+# ---- SoundCloud 검색 (공식 정보까지 보는 API) ----
+SC = {"id": None}; SCL = threading.Lock()
+def sc_id(refresh=False):
+    with SCL:
+        if refresh or not SC["id"]:
+            from yt_dlp import YoutubeDL
+            from yt_dlp.extractor.soundcloud import SoundcloudIE
+            ie = SoundcloudIE(YoutubeDL({"quiet": True})); ie._update_client_id(); SC["id"] = ie._CLIENT_ID
+        return SC["id"]
+def sc_search(qq, n=30):
+    for k in range(2):
+        try:
+            return get_json("https://api-v2.soundcloud.com/search/tracks?" + urllib.parse.urlencode({"q": qq, "client_id": sc_id(k > 0), "limit": n})).get("collection", [])
+        except urllib.error.HTTPError as ex:
+            if ex.code not in (401, 403): break
+        except Exception: break
+    return []
+def sc_score(t, q, exp, alt, isrc):
+    pm = t.get("publisher_metadata") or {}
+    e = {"title": t.get("title"), "uploader": f"{(t.get('user') or {}).get('username', '')} {pm.get('artist') or ''}", "duration": (t.get("full_duration") or t.get("duration") or 0) / 1000}
+    s = score(e, q, exp, alt)
+    if isrc and pm.get("isrc") and pm["isrc"].upper() == isrc.upper(): s += 30
+    art = norm(q.split(" - ", 1)[0]) if " - " in q else ""
+    if pm.get("isrc") and t.get("monetization_model") == "AD_SUPPORTED" and art and _nosp(art) in _nosp(norm(pm.get("artist") or "") + norm((t.get("user") or {}).get("username"))): s += 6
+    s += min(2, ((t.get("playback_count") or 0) ** 0.25) / 10)
+    return s
+def sc_candidates(q, exp, alt, isrc, loose):
+    parts = q.split(" - ", 1)
+    qs = [q.replace(" - ", " ")] + ([f"{parts[1]} {parts[0]}", parts[1]] if len(parts) == 2 else []) + ([alt, f"{parts[0]} {alt}" if len(parts) == 2 else alt] if alt else [])
+    seen, out = set(), []
+    for qq in qs:
+        for t in sc_search(qq):
+            if t.get("id") in seen or t.get("policy") in ("SNIP", "BLOCK") or not t.get("permalink_url"): continue
+            seen.add(t["id"]); d = (t.get("full_duration") or 0) / 1000
+            if d and not (50 <= d <= 900): continue
+            out.append((sc_score(t, q, exp, alt, isrc), t))
+        if not loose and any(s >= MIN_SCORE + 8 for s, _ in out): break
+        if loose and len(out) >= 60: break
+    out.sort(key=lambda x: -x[0])
+    lim = MIN_SCORE - 10 if loose else MIN_SCORE
+    return [(s, t) for s, t in out if s >= lim][:10 if loose else 4]
+def dm_candidates(q, exp):
+    """SoundCloud에 없을 때: Dailymotion 영상의 소리 (미리듣기로 같은 곡인지 확인된 것만)"""
+    seen, out = set(), []
+    for extra in (" official audio", " MV", ""):
+        try: lst = get_json("https://api.dailymotion.com/videos?" + urllib.parse.urlencode({"search": q.replace(" - ", " ") + extra, "fields": "id,title,duration,owner.screenname", "limit": 15}))["list"]
+        except Exception: lst = []
+        for e in lst:
+            if e["id"] in seen: continue
+            seen.add(e["id"]); d = e.get("duration") or 0
+            if d < 60 or d > 720 or (exp and not (exp - 8 <= d <= exp + 120)): continue
+            s = score({"title": e.get("title"), "uploader": e.get("owner.screenname"), "duration": 0}, q, 0, "")
+            if exp: s += 4 if abs(d - exp) <= 4 else 0
+            out.append((s, e))
+    out.sort(key=lambda x: -x[0])
+    return [e for s, e in out if s >= MIN_SCORE - 10][:5]
+def mp3_len(f):
+    try:
+        from mutagen.mp3 import MP3; return MP3(f).info.length
+    except Exception: return 0
+def get_audio(i, q, rec, T, exp=0, alt="", prev=""):
+    ref, isrc, exp2 = reference(q, exp, prev, rec)
+    exp = exp or exp2
+    verify = bool(ref)
+    tried = 0; best_err = ""
+    def finish(f, src, title, by, dur, dist):
+        name = f"{i:03d}.mp3"; shutil.move(f, f"{W}/{name}"); rec.pop("err", None)
+        rec.update(ok=True, file=name, src=src, title=title or "", by=by or "", dur=dur, size=os.path.getsize(f"{W}/{name}"))
+        if dist is not None: rec["match"] = round(dist, 3)
+    for s, t in sc_candidates(q, exp, alt, isrc, verify):
+        shutil.rmtree(T, ignore_errors=True); os.makedirs(T); tried += 1
+        r = sh("yt-dlp", "--no-playlist", "-f", "http_mp3_1_0/hls_mp3_1_0/bestaudio", "-N", "4", "-x", "--audio-format", "mp3",
+               "--embed-metadata", "-o", f"{T}/a.%(ext)s", "--retries", "3", "--socket-timeout", "20", t["permalink_url"], check=False)
+        f = glob.glob(f"{T}/a.mp3")
+        if not f or os.path.getsize(f[0]) < 50000: best_err = (r.stderr.strip().splitlines() or ["download failed"])[-1][-200:]; continue
+        ln = mp3_len(f[0]); full = (t.get("full_duration") or 0) / 1000
+        if ln and (ln < 50 or (full and ln < 0.7 * full)): best_err = f"preview only ({int(ln)}s)"; continue
+        dist = None
+        if verify:
+            dist = fp_dist(ref, fprint(f[0]))
+            print(i, "  sc", round(dist, 3), t.get("title"), flush=True)
+            if dist > FP_OK: best_err = "같은 곡 아님"; continue
+            if exp and ln and abs(ln - exp) > max(20, 0.15 * exp): best_err = f"length mismatch ({int(ln)}s vs {exp}s)"; continue
+        elif ln and exp and abs(ln - exp) > max(15, 0.12 * exp): best_err = f"length mismatch ({int(ln)}s vs {exp}s)"; continue
+        finish(f[0], "soundcloud", t.get("title"), (t.get("user") or {}).get("username"), full or ln, dist); return
+    if verify:
+        for e in dm_candidates(q, exp):
+            shutil.rmtree(T, ignore_errors=True); os.makedirs(T); tried += 1
+            r = sh("yt-dlp", "-f", "hls-380/hls-480/hls-240/worst", "-N", "8", "-x", "--audio-format", "mp3", "--audio-quality", "2",
+                   "-o", f"{T}/a.%(ext)s", "--retries", "3", "--socket-timeout", "20", f"https://www.dailymotion.com/video/{e['id']}", check=False)
+            f = glob.glob(f"{T}/a.mp3")
+            if not f: best_err = (r.stderr.strip().splitlines() or ["download failed"])[-1][-200:]; continue
+            dist = fp_dist(ref, fprint(f[0]))
+            print(i, "  dm", round(dist, 3), e.get("title"), flush=True)
+            if dist > FP_OK: best_err = "같은 곡 아님"; continue
+            finish(f[0], "dailymotion", e.get("title"), e.get("owner.screenname"), e.get("duration"), dist); return
+    rec["err"] = ("같은 곡을 못 찾았어요" if verify and tried else best_err) or "not found"
+    rec["tried"] = tried
 
 # ---- 멜론 차트 (TOP100) ----
 import html as _html
@@ -209,15 +347,17 @@ def work(i, q):
         elif q.startswith("@mv "):
             q = q[4:].strip(); rec.update(q=q, kind="mv"); get_mv(i, q, rec, T)
         else:
-            exp = 0
-            alt = ""
-            m = re.match(r"@d=(\d{2,4})\s+(.*)$", q)
-            if m: exp, q = int(m.group(1)), m.group(2).strip()
-            m = re.match(r"@t=(\S+)\s+(.*)$", q)
-            if m: alt, q = m.group(1).replace("_", " ").strip(), m.group(2).strip()
+            exp, alt, prev = 0, "", ""
+            while True:
+                m = re.match(r"@(d|t|p)=(\S+)\s+(.*)$", q)
+                if not m: break
+                k, v, q = m.group(1), m.group(2), m.group(3).strip()
+                if k == "d" and v.isdigit(): exp = int(v)
+                elif k == "t": alt = v.replace("_", " ").strip()
+                elif k == "p": prev = v
             rec["q"] = q; rec["exp"] = exp
             if alt: rec["alt"] = alt
-            get_audio(i, q, rec, T, exp, alt)
+            get_audio(i, q, rec, T, exp, alt, prev)
     except Exception as ex: rec["err"] = str(ex)[-200:]
     finally: shutil.rmtree(T, ignore_errors=True)
     with LOCK: idx["done"].append(rec); state["dirty"] = True
