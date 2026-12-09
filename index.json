@@ -1,1 +1,1 @@
-{"job": "jmxfr4test-aaa", "total": 4, "done": [], "finished": false}
+{"job": "jmxfr4test-aaa", "total": 4, "done": [{"i": 2, "q": "@melon", "ok": true, "file": "melon.json", "kind": "melon", "n": 100}], "finished": false}
