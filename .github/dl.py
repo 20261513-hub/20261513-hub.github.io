@@ -34,7 +34,7 @@ def norm(x):
     x = "".join(c for c in x if not unicodedata.combining(c))
     return re.sub(r"[^0-9a-z가-힣ぁ-んァ-ン一-龥]+", " ", x).strip()
 def _nosp(x): return x.replace(" ", "")
-def score(e, q, exp=0):
+def score(e, q, exp=0, alt=""):
     parts = q.split(" - ", 1); art, song = (parts[0], parts[1]) if len(parts) == 2 else ("", q)
     song = re.sub(r"\s*[\(\[](feat|ft|with|prod)[^\)\]]*[\)\]]", "", song, flags=re.I)
     t, up, ql = norm(e.get("title")), norm(e.get("uploader")), q.lower()
@@ -44,18 +44,21 @@ def score(e, q, exp=0):
     # 제목
     tt = t
     if na: tt = _nosp(t).replace(_nosp(na), " ")
-    if ns and (_nosp(ns) == _nosp(t) or _nosp(ns) == _nosp(tt).strip()): sc += 9
+    at = [w for w in norm(alt).split() if len(w) > 1] if alt else []
+    alt_hit = bool(at) and all(w in (t + " " + up) for w in at)
+    if alt_hit: sc += 9
+    elif ns and (_nosp(ns) == _nosp(t) or _nosp(ns) == _nosp(tt).strip()): sc += 9
     elif ns and _nosp(ns) in _nosp(t): sc += 6
     elif ns and all(w in t for w in ns.split()): sc += 4
     else: sc -= 8
     # 제목에 곡·가수 말고 다른 말이 많으면 (다른 버전일 가능성)
     OKW = {"official", "audio", "mv", "m", "v", "lyrics", "lyric", "가사", "feat", "ft", "prod", "with", "the", "and", "by", "full", "hq", "hd", "music", "video", "single", "album", "track", "song", "kpop", "k", "pop"}
-    extra = [w for w in t.split() if w not in ns.split() and w not in na.split() and len(w) > 1 and w not in OKW and not re.fullmatch(r"\d{2,4}", w)]
+    extra = [w for w in t.split() if w not in ns.split() and w not in na.split() and w not in at and len(w) > 1 and w not in OKW and not re.fullmatch(r"\d{2,4}", w)]
     sc -= min(6, 2 * len(extra))
     # 가수
     if na:
         hit = _nosp(na) in _nosp(t) or _nosp(na) in _nosp(up) or (_nosp(up) and _nosp(up) in _nosp(na))
-        if hit: sc += 3 + (2 if _nosp(na) in _nosp(up) else 0)
+        if hit or alt_hit: sc += 3 + (2 if _nosp(na) in _nosp(up) else 0)
         else: sc -= 2 if dur_ok else 6
     # 길이 (검색 결과의 원곡 길이와 비교)
     if exp and d:
@@ -67,9 +70,9 @@ def score(e, q, exp=0):
     if re.search(r"\s[+&x×]\s", tl) and not re.search(r"\s[+&x×]\s", ql): sc -= 5
     return sc
 MIN_SCORE = 6
-def candidates(src, q, exp=0):
+def candidates(src, q, exp=0, alt=""):
     parts = q.split(" - ", 1)
-    queries = [q.replace(" - ", " ")] + ([f"{parts[1]} {parts[0]}"] if len(parts) == 2 else [])
+    queries = ([alt] if alt else []) + [q.replace(" - ", " ")] + ([f"{parts[1]} {parts[0]}"] if len(parts) == 2 else [])
     seen, ents = set(), []
     for qq in queries:
         pat = {"soundcloud": f"scsearch15:{qq}", "youtube": f"ytsearch8:{qq}"}[src]
@@ -80,10 +83,10 @@ def candidates(src, q, exp=0):
             k = e.get("url") or e.get("id")
             if k in seen: continue
             seen.add(k); ents.append(e)
-        if any(score(e, q, exp) >= MIN_SCORE + 6 for e in ents): break
+        if any(score(e, q, exp, alt) >= MIN_SCORE + 6 for e in ents): break
     ents = [e for e in ents if not e.get("duration") or 60 <= e["duration"] <= 900]
-    ranked = sorted(enumerate(ents), key=lambda x: (-score(x[1], q, exp), x[0]))
-    return [e for _, e in ranked if score(e, q, exp) >= MIN_SCORE][:4]
+    ranked = sorted(enumerate(ents), key=lambda x: (-score(x[1], q, exp, alt), x[0]))
+    return [e for _, e in ranked if score(e, q, exp, alt) >= MIN_SCORE][:4]
 
 # ---- 뮤직비디오 (Dailymotion) ----
 import urllib.request, urllib.parse
@@ -144,8 +147,8 @@ def get_video(i, vid, rec, T):
             return
         rec["err"] = "too big" if f else (r.stderr.strip().splitlines() or ["download failed"])[-1][-200:]
     rec.setdefault("err", "not found")
-def get_audio(i, q, rec, T, exp=0):
-    for e in candidates("soundcloud", q, exp):
+def get_audio(i, q, rec, T, exp=0, alt=""):
+    for e in candidates("soundcloud", q, exp, alt):
         shutil.rmtree(T, ignore_errors=True); os.makedirs(T)
         link = e.get("webpage_url") or e.get("url")
         r = sh("yt-dlp", "--no-playlist", "-f", "http_mp3_1_0/hls_mp3_1_0/bestaudio", "-N", "4", "-x", "--audio-format", "mp3",
@@ -207,9 +210,14 @@ def work(i, q):
             q = q[4:].strip(); rec.update(q=q, kind="mv"); get_mv(i, q, rec, T)
         else:
             exp = 0
+            alt = ""
             m = re.match(r"@d=(\d{2,4})\s+(.*)$", q)
-            if m: exp, q = int(m.group(1)), m.group(2).strip(); rec["q"] = q; rec["exp"] = exp
-            get_audio(i, q, rec, T, exp)
+            if m: exp, q = int(m.group(1)), m.group(2).strip()
+            m = re.match(r"@t=(\S+)\s+(.*)$", q)
+            if m: alt, q = m.group(1).replace("_", " ").strip(), m.group(2).strip()
+            rec["q"] = q; rec["exp"] = exp
+            if alt: rec["alt"] = alt
+            get_audio(i, q, rec, T, exp, alt)
     except Exception as ex: rec["err"] = str(ex)[-200:]
     finally: shutil.rmtree(T, ignore_errors=True)
     with LOCK: idx["done"].append(rec); state["dirty"] = True
