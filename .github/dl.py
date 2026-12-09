@@ -31,7 +31,7 @@ BAD = [" ver)", " ver ", "guitar", "기타 커버", "drum", "tutorial", "lesson"
 import unicodedata
 def norm(x):
     x = unicodedata.normalize("NFKD", (x or "").lower())
-    x = "".join(c for c in x if not unicodedata.combining(c))
+    x = unicodedata.normalize("NFC", "".join(c for c in x if not unicodedata.combining(c)))   # 한글은 다시 붙임
     return re.sub(r"[^0-9a-z가-힣ぁ-んァ-ン一-龥]+", " ", x).strip()
 def _nosp(x): return x.replace(" ", "")
 def score(e, q, exp=0, alt=""):
@@ -182,9 +182,11 @@ def ref_pick(art, song, exp):
     def add(src, pos, title, artist, dur, prev, did=0):
         tn, an = _nosp(norm(title)), _nosp(norm(artist))
         if not prev or not tn: return
+        alias = False
         if tn == ns: sc = 8
         elif nb and tn == nb and ns == nb: sc = 8
         elif ns and (ns in tn or tn in ns) and min(len(ns), len(tn)) >= 3: sc = 4
+        elif bool(HAN.search(song)) != bool(HAN.search(title)) and pos < 3: sc, alias = 6 - 2 * pos, True   # 한글 제목 ↔ 영어 제목 (검색이 같은 곡으로 이어 준 것)
         else: return
         # 괄호 속 말(Instrumental, Remix …)이 서로 다르면 다른 곡
         pq = set(norm(" ".join(re.findall(r"[\(\[]([^\)\]]*)[\)\]]", song))).split()) - {"feat", "ft", "with", "prod"}
@@ -196,7 +198,7 @@ def ref_pick(art, song, exp):
         elif na: sc -= 6
         if exp and dur: sc += 3 if abs(dur - exp) <= 3 else 0 if abs(dur - exp) <= 10 else -4
         sc -= pos * 0.3
-        cands.append((sc, src, prev, did, artist, title, dur))
+        cands.append([sc, src, prev, did, artist, title, dur, alias])
     qs = [f"{art} {song}".strip()] + ([f"{art} {base}"] if base != song else [])
     for qq in qs:
         try:
@@ -209,11 +211,14 @@ def ref_pick(art, song, exp):
                 for k, t in enumerate(get_json("https://itunes.apple.com/search?" + urllib.parse.urlencode({"term": qq, "country": cc, "media": "music", "entity": "song", "limit": 15})).get("results", [])):
                     add("it", k, t.get("trackName") or "", t.get("artistName") or "", (t.get("trackTimeMillis") or 0) / 1000, t.get("previewUrl"))
             except Exception as ex: print("it", ex)
-        if any(c[0] >= 11 for c in cands): break
+        if any(c[0] >= 11 and not c[7] for c in cands): break
     if not cands: return None
+    votes = {}
+    for c in cands: votes[_nosp(norm(c[4] + c[5]))] = votes.get(_nosp(norm(c[4] + c[5])), 0) + 1
+    for c in cands: c[0] += 1.5 * min(3, votes[_nosp(norm(c[4] + c[5]))] - 1)
     cands.sort(key=lambda c: -c[0])
     c = cands[0]
-    return c if c[0] >= 9 else None
+    return c[:7] if c[0] >= (7 if c[7] else 9) else None
 def reference(q, exp, prev, rec):
     """곡의 '정답 소리'(미리듣기 30초)와 ISRC, 원래 가수·제목"""
     parts = q.split(" - ", 1); art, song = (parts[0], parts[1]) if len(parts) == 2 else ("", q)
