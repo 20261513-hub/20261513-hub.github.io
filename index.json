@@ -1,1 +1,1 @@
-{"job": "jmxft3tnv-w0sx", "total": 1, "done": [{"i": 0, "q": "André Rieu & Johann Strauss Orchestra - Canon (From \"Canon & Gigue\") [Arr. André Rieu]", "ok": false, "exp": 205, "ref": 1, "err": "같은 곡을 못 찾았어요", "tried": 3}], "finished": false}
+{"job": "jmxft3tnv-w0sx", "total": 1, "done": [{"i": 0, "q": "André Rieu & Johann Strauss Orchestra - Canon (From \"Canon & Gigue\") [Arr. André Rieu]", "ok": false, "exp": 205, "ref": 1, "err": "같은 곡을 못 찾았어요", "tried": 3}], "finished": true}
