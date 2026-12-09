@@ -1,1 +1,1 @@
-{"job": "jmxfszs76-zn8p", "total": 1, "done": [{"i": 0, "q": "Trace Bundy - Canon", "ok": true, "exp": 246, "ref": 1, "file": "000.mp3", "src": "soundcloud", "title": "Canon", "by": "Trace Bundy", "dur": 246.297, "size": 3936630, "match": 0.034}], "finished": false}
+{"job": "jmxfszs76-zn8p", "total": 1, "done": [{"i": 0, "q": "Trace Bundy - Canon", "ok": true, "exp": 246, "ref": 1, "file": "000.mp3", "src": "soundcloud", "title": "Canon", "by": "Trace Bundy", "dur": 246.297, "size": 3936630, "match": 0.034}], "finished": true}
