@@ -91,7 +91,7 @@ def candidates(src, q, exp=0, alt=""):
 
 # ---- 뮤직비디오 (Dailymotion) ----
 import urllib.request, urllib.parse, urllib.error, threading
-MVBAD = ["reaction", "리액션", "cover", "커버", "piano", "remix", "dance practice", "안무", "teaser", "티저", "behind", "비하인드", "lyrics", "가사", "karaoke", "instrumental", "8d", "slowed", "sped", "nightcore", "fancam", "직캠", "shorts", "tiktok", "making", "메이킹", "1 hour", "1시간", "mashup", "medley"]
+MVBAD = ["umani", "saksi", "news", "뉴스", "papuri", "reaction", "리액션", "cover", "커버", "piano", "remix", "dance practice", "안무", "teaser", "티저", "behind", "비하인드", "lyrics", "가사", "karaoke", "instrumental", "8d", "slowed", "sped", "nightcore", "fancam", "직캠", "shorts", "tiktok", "making", "메이킹", "1 hour", "1시간", "mashup", "medley"]
 def mv_candidates(q):
     seen, out = set(), []
     for extra in (" official MV", " MV", ""):
@@ -120,12 +120,18 @@ def mv_candidates(q):
     ranked = sorted(out, key=lambda e: -sc(e))
     return [e for e in ranked if sc(e) > 2][:4]
 def get_mv(i, q, rec, T):
+    try: ref = reference(q, 0, "", rec)[0]   # 원곡 미리듣기 소리 → 뮤비 소리와 맞는지 확인
+    except Exception: ref = []
     for e in mv_candidates(q):
         for fmt in ("hls-720/best[height<=720]", "hls-480/best[height<=480]"):
             shutil.rmtree(T, ignore_errors=True); os.makedirs(T)
             r = sh("yt-dlp", "-f", fmt, "-N", "8", "--merge-output-format", "mp4", "--remux-video", "mp4", "-o", f"{T}/v.%(ext)s",
                    "--retries", "3", "--socket-timeout", "20", f"https://www.dailymotion.com/video/{e['id']}", check=False)
             f = glob.glob(f"{T}/v.mp4")
+            if f and ref:
+                dist = fp_dist(ref, fprint(f[0])); print(i, "  mv", round(dist, 3), e.get("title"), flush=True)
+                if dist > 0.15: rec["err"] = "같은 곡 아님"; break
+                rec["match"] = round(dist, 3)
             if f and 3e5 < os.path.getsize(f[0]) < 95e6:
                 name = f"{i:03d}.mp4"; shutil.move(f[0], f"{W}/{name}"); rec.pop("err", None)
                 rec.update(ok=True, file=name, src="dailymotion", kind="mv", title=e.get("title", ""), by=e.get("owner.screenname", ""),
