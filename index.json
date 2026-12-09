@@ -1,1 +1,1 @@
-{"job": "jmxfixot7-fc5v", "total": 1, "done": [], "finished": false}
+{"job": "jmxfixot7-fc5v", "total": 1, "done": [{"i": 0, "q": "x7yyb5t", "ok": false, "kind": "video", "err": " is attempting impersonation, but none of these impersonate targets are available: firefox. See  https://github.com/yt-dlp/yt-dlp#impersonation  for information on installing the required dependencies"}], "finished": false}
