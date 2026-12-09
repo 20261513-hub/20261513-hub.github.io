@@ -27,7 +27,7 @@ def push(msg):
         if sh("git", "-C", W, "push", "-q", "-f", url, f"dl-{job}", check=False).returncode == 0: return
         time.sleep(3)
 push("start")
-BAD = [" ver)", " ver ", "guitar", "기타 커버", "drum", "tutorial", "lesson", "반주", "(mr)", " mr)", "inst)", "(inst", "reverb", "slowed", "sped", "speed up", "speedup", "spedup", "nightcore", "8d", "cover", "커버", "remix", "instrumental", "inst.", "karaoke", "lofi", "lo-fi", "piano", "acoustic", "live", "loop", "1 hour", "1시간", "mashup", "medley", "메들리", "bass boost", "teaser", "preview", "snippet", "反", "tiktok", "좌우음성", "outro", "intro", "side b", "snippet", " mix", "mix)", "flip", "bootleg", "rework", "vip", "edit)", "version", "ver.", "jersey", "phonk", "fanmade"]
+BAD = [" ver)", " ver ", "guitar", "기타 커버", "drum", "tutorial", "lesson", "반주", "(mr)", " mr)", "inst)", "(inst", "reverb", "slowed", "sped", "speed up", "speedup", "spedup", "nightcore", "8d", "cover", "커버", "remix", "instrumental", "inst.", "karaoke", "lofi", "lo-fi", "piano", "acoustic", "live", "loop", "1 hour", "1시간", "mashup", "medley", "메들리", "bass boost", "teaser", "preview", "snippet", "反", "tiktok", "좌우음성", "outro", "intro", "side b", "snippet", " mix", "mix)", "flip", "bootleg", "rework", "vip", "edit)", "version", "ver.", "jersey", "phonk", "fanmade", "원곡", "original by", "orig by", "covered"]
 import unicodedata
 def norm(x):
     x = unicodedata.normalize("NFKD", (x or "").lower())
@@ -149,6 +149,7 @@ def get_video(i, vid, rec, T):
         rec["err"] = "too big" if f else (r.stderr.strip().splitlines() or ["download failed"])[-1][-200:]
     rec.setdefault("err", "not found")
 # ---- 미리듣기와 같은 곡인지 소리로 확인 (chromaprint) ----
+NEAR_OK = 0.34  # 확인은 안 됐지만 제목·가수·길이가 딱 맞을 때 받아 주는 한계 (표시해서 알려 줌)
 FP_OK = 0.1   # 같은 녹음이면 보통 0.01~0.07, 반주·커버·라이브·다른 곡은 0.12 이상
 def get_json(u, timeout=20):
     with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"}), timeout=timeout) as r: return json.load(r)
@@ -317,7 +318,7 @@ def get_audio(i, q, rec, T, exp=0, alt="", prev=""):
     ref, isrc, exp2, names = reference(q, exp, prev, rec)
     exp = exp or exp2
     verify = bool(ref)
-    tried = 0; best_err = ""
+    tried = 0; best_err = ""; near = None   # near: 소리로는 확인이 안 됐지만 제목·가수·길이가 원곡과 딱 맞는 것 중 가장 비슷한 것
     def finish(f, src, title, by, dur, dist):
         name = f"{i:03d}.mp3"; shutil.move(f, f"{W}/{name}"); rec.pop("err", None)
         rec.update(ok=True, file=name, src=src, title=title or "", by=by or "", dur=dur, size=os.path.getsize(f"{W}/{name}"))
@@ -334,7 +335,12 @@ def get_audio(i, q, rec, T, exp=0, alt="", prev=""):
         if verify:
             dist = fp_dist(ref, fprint(f[0]))
             print(i, "  sc", round(dist, 3), t.get("title"), flush=True)
-            if dist > FP_OK: best_err = "같은 곡 아님"; continue
+            if dist > FP_OK:
+                best_err = "같은 곡 아님"
+                strict = max(sc_score(t, qq, exp, alt, isrc, False) for qq in [q, *names])
+                if dist < NEAR_OK and strict >= MIN_SCORE + 4 and (not exp or not ln or abs(ln - exp) <= 4) and (near is None or dist < near[0]):
+                    keep = f"{T}_near.mp3"; shutil.move(f[0], keep); near = (dist, keep, t, ln, full)
+                continue
             if exp and ln and abs(ln - exp) > (60 if dist <= 0.1 else max(20, 0.15 * exp)): best_err = f"length mismatch ({int(ln)}s vs {exp}s)"; continue
         elif ln and exp and abs(ln - exp) > max(15, 0.12 * exp): best_err = f"length mismatch ({int(ln)}s vs {exp}s)"; continue
         finish(f[0], "soundcloud", t.get("title"), (t.get("user") or {}).get("username"), full or ln, dist); return
@@ -349,6 +355,9 @@ def get_audio(i, q, rec, T, exp=0, alt="", prev=""):
             print(i, "  dm", round(dist, 3), e.get("title"), flush=True)
             if dist > FP_OK: best_err = "같은 곡 아님"; continue
             finish(f[0], "dailymotion", e.get("title"), e.get("owner.screenname"), e.get("duration"), dist); return
+    if near:
+        dist, keep, t, ln, full = near
+        finish(keep, "soundcloud", t.get("title"), (t.get("user") or {}).get("username"), full or ln, dist); rec["approx"] = 1; return
     rec["err"] = ("같은 곡을 못 찾았어요" if verify and tried else best_err) or "not found"
     rec["tried"] = tried
 
@@ -403,7 +412,9 @@ def work(i, q):
             if alt: rec["alt"] = alt
             get_audio(i, q, rec, T, exp, alt, prev)
     except Exception as ex: rec["err"] = str(ex)[-200:]
-    finally: shutil.rmtree(T, ignore_errors=True)
+    finally:
+        shutil.rmtree(T, ignore_errors=True)
+        if os.path.exists(f"{T}_near.mp3"): os.remove(f"{T}_near.mp3")
     with LOCK: idx["done"].append(rec); state["dirty"] = True
     print(i, q, rec.get("src") or rec.get("err"), flush=True)
 def pusher(stop):
