@@ -149,7 +149,7 @@ def get_video(i, vid, rec, T):
         rec["err"] = "too big" if f else (r.stderr.strip().splitlines() or ["download failed"])[-1][-200:]
     rec.setdefault("err", "not found")
 # ---- 미리듣기와 같은 곡인지 소리로 확인 (chromaprint) ----
-FP_OK = 0.15  # 같은 녹음이면 보통 0.02~0.07, 반주·커버·라이브·다른 곡은 0.19 이상
+FP_OK = 0.1   # 같은 녹음이면 보통 0.01~0.07, 반주·커버·라이브·다른 곡은 0.12 이상
 def get_json(u, timeout=20):
     with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"}), timeout=timeout) as r: return json.load(r)
 def fprint(f):

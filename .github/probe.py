@@ -1,8 +1,7 @@
 import sys, os, glob, subprocess, json
 sys.argv=["x"]; os.environ.update(JOB="jprobe00001-aaa", SONGS="x", REPO="x", GH_TOKEN="x")
 src = open(".github/dl.py").read()
-src = src[:src.index("os.makedirs(W, exist_ok=True)")] + src[src.index("BAD = ["):src.index("# ---- 멜론 차트")]
-src = src.replace("try:\n    for line in sh(\"git\"", "if 0:\n    for line in sh(\"git\"")
+src = src[src.index("BAD = ["):src.index("# ---- 멜론 차트")]
 import threading; g = {"threading": threading}
 exec("import os, re, json, glob, shutil, subprocess, time\nimport urllib.request, urllib.parse, urllib.error\ndef sh(*a, check=True, **k): return subprocess.run(a, check=check, text=True, capture_output=True, **k)\n" + src, g)
 def run(q, n=3):
