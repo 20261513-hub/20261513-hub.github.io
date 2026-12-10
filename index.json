@@ -1,1 +1,1 @@
-{"job": "jmxh8bk7g-ltds", "total": 1, "done": [], "finished": false}
+{"job": "jmxh8bk7g-ltds", "total": 1, "done": [{"i": 0, "q": "@melon", "ok": true, "file": "melon.json", "kind": "melon", "n": 100}], "finished": false}
