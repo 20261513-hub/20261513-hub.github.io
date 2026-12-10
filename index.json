@@ -1,1 +1,1 @@
-{"job": "jmxh78p1u-ohkr", "total": 1, "done": [{"i": 0, "q": "https://open.spotify.com/track/5H6ZNXRMaF2O9fREVdCVUX", "ok": true, "kind": "spotify", "file": "spotify.json", "n": 1}], "finished": false}
+{"job": "jmxh78p1u-ohkr", "total": 1, "done": [{"i": 0, "q": "https://open.spotify.com/track/5H6ZNXRMaF2O9fREVdCVUX", "ok": true, "kind": "spotify", "file": "spotify.json", "n": 1}], "finished": true}
