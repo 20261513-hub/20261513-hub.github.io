@@ -1,1 +1,1 @@
-{"job": "jmxh7f652-pk41", "total": 1, "done": [{"i": 0, "q": "피아노자장가 음악 - 캐논", "ok": false, "exp": 104, "ref": 1, "err": "같은 곡을 못 찾았어요", "tried": 13}], "finished": false}
+{"job": "jmxh7f652-pk41", "total": 1, "done": [{"i": 0, "q": "피아노자장가 음악 - 캐논", "ok": false, "exp": 104, "ref": 1, "err": "같은 곡을 못 찾았어요", "tried": 13}], "finished": true}
