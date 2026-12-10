@@ -1,1 +1,1 @@
-{"job": "jmxh7ad2y-h6yy", "total": 1, "done": [{"i": 0, "q": "https://open.spotify.com/playlist/22De7DJIN2ZwaajeqmaaY4", "ok": true, "kind": "spotify", "file": "spotify.json", "n": 15}], "finished": false}
+{"job": "jmxh7ad2y-h6yy", "total": 1, "done": [{"i": 0, "q": "https://open.spotify.com/playlist/22De7DJIN2ZwaajeqmaaY4", "ok": true, "kind": "spotify", "file": "spotify.json", "n": 15}], "finished": true}
