@@ -1,1 +1,1 @@
-{"job": "jmxh7av54-m2k7", "total": 15, "done": [], "finished": false}
+{"job": "jmxh7av54-m2k7", "total": 15, "done": [{"i": 5, "q": "Piano Classic - 캐논 D장조 - 파헬벨", "ok": false, "exp": 442, "ref": 1, "err": "not found", "tried": 0}, {"i": 2, "q": "Johann Pachelbel, Edward Brewer, Orpheus Chamber Orchestra - Canon in D Major, P. 37", "ok": false, "exp": 254, "ref": 1, "err": "not found", "tried": 0}], "finished": false}
