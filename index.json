@@ -1,1 +1,1 @@
-{"job": "jmxre62sr-tl9n", "total": 1, "done": [{"i": 0, "q": "evenif - Carol", "ok": false, "exp": 348, "ref": 1, "err": "같은 곡을 못 찾았어요", "tried": 3}], "finished": false}
+{"job": "jmxre62sr-tl9n", "total": 1, "done": [{"i": 0, "q": "evenif - Carol", "ok": false, "exp": 348, "ref": 1, "err": "같은 곡을 못 찾았어요", "tried": 3}], "finished": true}
