@@ -1,1 +1,1 @@
-{"job": "jmxsw50dm-o4vc", "total": 1, "done": [], "finished": false}
+{"job": "jmxsw50dm-o4vc", "total": 1, "done": [{"i": 0, "q": "José Feliciano - Jingle Bells", "ok": false, "exp": 180, "ref": 1, "err": "같은 곡을 못 찾았어요", "tried": 17}], "finished": false}
